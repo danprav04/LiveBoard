@@ -4,6 +4,8 @@ namespace LiveBoard.Models;
 
 public sealed class AppSettings
 {
+    public string? DefaultFolder { get; set; }
+    public bool OpenPickerOnLaunch { get; set; } = true;
     public string? LastWatchedFolder { get; set; }
     public SortMode SortMode { get; set; } = SortMode.Name;
     public ThemeMode Theme { get; set; } = ThemeMode.Dark;
@@ -17,6 +19,8 @@ public sealed class AppSettings
 
     public AppSettings Clone() => new()
     {
+        DefaultFolder = DefaultFolder,
+        OpenPickerOnLaunch = OpenPickerOnLaunch,
         LastWatchedFolder = LastWatchedFolder,
         SortMode = SortMode,
         Theme = Theme,

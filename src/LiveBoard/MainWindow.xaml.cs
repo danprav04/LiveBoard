@@ -41,6 +41,8 @@ public partial class MainWindow : Window
     private ResizeMode _restoreResizeMode = ResizeMode.CanResize;
     private Rect _restoreBounds;
     private bool _isFullscreenApplied;
+    private bool _promptPickerOnStartup;
+    private bool _startupPickerShown;
 
     public MainWindow(MainViewModel viewModel, AppSettings initialSettings)
     {
@@ -55,12 +57,35 @@ public partial class MainWindow : Window
 
         SourceInitialized += (_, _) => NativeMethods.SetWindowDarkTitleBar(this, _viewModel.IsDarkTheme);
         Loaded += (_, _) => RevealHudTemporarily();
+        ContentRendered += OnContentRendered;
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.SlideDisplayed += OnSlideDisplayed;
         _viewModel.ThemeChanged += OnThemeChanged;
         _viewModel.ZoomResetRequested += (_, _) => ResetZoom();
         _viewModel.ActiveSlideChanged += OnActiveSlideChanged;
+    }
+
+    public void QueueStartupFolderPicker()
+    {
+        _promptPickerOnStartup = true;
+    }
+
+    private void OnContentRendered(object? sender, EventArgs e)
+    {
+        if (!_promptPickerOnStartup || _startupPickerShown)
+        {
+            return;
+        }
+
+        _startupPickerShown = true;
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (IsLoaded && _viewModel.ShowWelcomeState)
+            {
+                OpenFolderDialog();
+            }
+        }, DispatcherPriority.ApplicationIdle);
     }
 
     private void ApplyInitialWindowBounds(AppSettings settings)
@@ -106,6 +131,18 @@ public partial class MainWindow : Window
         else if (e.PropertyName == nameof(MainViewModel.HasFolder) && _viewModel.HasFolder)
         {
             RevealHudTemporarily();
+        }
+        else if (e.PropertyName == nameof(MainViewModel.IsSettingsOpen))
+        {
+            if (_viewModel.IsSettingsOpen)
+            {
+                _idleTimer.Stop();
+                Cursor = Cursors.Arrow;
+            }
+            else if (_viewModel.HasFolder)
+            {
+                RevealHudTemporarily();
+            }
         }
     }
 
@@ -385,6 +422,25 @@ public partial class MainWindow : Window
 
     private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
+        // Settings modal shortcuts: Esc closes, Ctrl+, toggles.
+        if (e.Key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            _viewModel.IsSettingsOpen = !_viewModel.IsSettingsOpen;
+            e.Handled = true;
+            return;
+        }
+
+        if (_viewModel.IsSettingsOpen)
+        {
+            if (e.Key == Key.Escape)
+            {
+                _viewModel.IsSettingsOpen = false;
+                e.Handled = true;
+            }
+
+            return;
+        }
+
         // Ctrl+O or bare O opens folder dialog.
         if (e.Key == Key.O && (Keyboard.Modifiers == ModifierKeys.Control || Keyboard.Modifiers == ModifierKeys.None))
         {
@@ -653,16 +709,45 @@ public partial class MainWindow : Window
             Multiselect = false
         };
 
-        if (!string.IsNullOrWhiteSpace(_viewModel.WatchedFolder) &&
-            Directory.Exists(_viewModel.WatchedFolder))
+        string? initialDir = _viewModel.GetPickerInitialDirectory();
+        if (!string.IsNullOrWhiteSpace(initialDir))
         {
-            dialog.InitialDirectory = _viewModel.WatchedFolder;
+            dialog.InitialDirectory = initialDir;
         }
 
         if (dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
         {
             _viewModel.OpenFolder(dialog.FolderName);
             RevealHudTemporarily();
+        }
+    }
+
+    private void OnBrowseDefaultFolderClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog
+        {
+            Title = "Select default folder for LiveBoard",
+            Multiselect = false
+        };
+
+        string? initialDir = _viewModel.GetPickerInitialDirectory();
+        if (!string.IsNullOrWhiteSpace(initialDir))
+        {
+            dialog.InitialDirectory = initialDir;
+        }
+
+        if (dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+        {
+            _viewModel.DefaultFolder = dialog.FolderName;
+        }
+    }
+
+    private void OnSettingsBackdropMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (ReferenceEquals(e.OriginalSource, SettingsOverlay))
+        {
+            _viewModel.IsSettingsOpen = false;
+            e.Handled = true;
         }
     }
 

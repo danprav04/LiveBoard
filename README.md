@@ -16,7 +16,8 @@ Designed to publish as a portable single-file `.exe` with zero external webviews
 - **Smooth zoom & pan**: Fit-to-window by default (`BitmapScalingMode.HighQuality`), cursor-centered mouse wheel zoom (`1×–12×`), click-and-drag pan, double-click or `0` to reset, auto-reset on slide change.
 - **Auto-hiding floating HUD & filmstrip**: Hides all chrome after ~1.5s of idle time. Move the mouse to reveal a sleek translucent pill bar and edge Prev/Next arrows. Toggle a virtualized, async-loaded bottom thumbnail strip with `T`.
 - **Dark & light whiteboard themes**: Matte dark canvas (`#0E0F12`) with dark Windows title bar (`DwmSetWindowAttribute`), or clean light whiteboard (`#F8F9FA`) via `L`.
-- **Persistent settings**: Saves last watched folder, sort mode, theme, Always-on-Top state, Watch Subfolders toggle, and validated window bounds in `%LocalAppData%\LiveBoard\settings.json`.
+- **Settings & default folder**: Open Settings via the gear icon (`Ctrl+,`) to configure a **Default Folder** and toggle **Open folder picker on launch** (enabled by default, so entering LiveBoard immediately opens the folder picker seeded at your default folder).
+- **Persistent settings**: Saves default folder, startup picker preference, last watched folder, sort mode, theme, Always-on-Top state, Watch Subfolders toggle, and validated window bounds in `%LocalAppData%\LiveBoard\settings.json`.
 
 ## Keyboard & Mouse Shortcuts
 
@@ -32,6 +33,7 @@ Designed to publish as a portable single-file `.exe` with zero external webviews
 | `T` | Toggle bottom filmstrip |
 | `F` / `F11` (`Esc` to exit) | Toggle fullscreen |
 | `O` / `Ctrl+O` | Open folder |
+| `Ctrl+,` | Open Settings (default folder & startup picker) |
 | Mouse wheel / `+` / `-` | Zoom toward cursor (or horizontal scroll over filmstrip) |
 | Click & drag (when zoomed) | Pan image |
 | Double-click / `0` | Reset zoom |
@@ -60,6 +62,16 @@ Publish as a portable, self-contained single-file Windows executable:
 ```powershell
 dotnet publish src\LiveBoard\LiveBoard.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true
 ```
+
+Build the **Windows installer** (per-user Inno Setup 6 installer that adds **LiveBoard** to the Start Menu, plus optional Desktop shortcut and Add/Remove Programs uninstaller):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\installer\build_installer.ps1
+```
+
+Outputs `LiveBoard-Setup-<version>-win-x64.exe`, `LiveBoard.exe`, and `SHA256SUMS.txt` into `artifacts\release\`.
+
+> **Updating ExtManager:** See the project-level agent skill at [.agents/skills/update-extmanager/SKILL.md](.agents/skills/update-extmanager/SKILL.md).
 
 ## Project Structure
 

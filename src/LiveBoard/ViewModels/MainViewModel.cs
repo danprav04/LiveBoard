@@ -51,6 +51,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private bool _autoFollow = true;
     private bool _isFilmstripVisible;
     private bool _isFullscreen;
+    private bool _isSettingsOpen;
     private int _zoomPercent = 100;
 
     private bool _hasToast;
@@ -88,6 +89,14 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         ToggleWatchSubfoldersCommand = new RelayCommand(() => WatchSubfolders = !WatchSubfolders);
         ToggleFilmstripCommand = new RelayCommand(() => IsFilmstripVisible = !IsFilmstripVisible);
         ToggleFullscreenCommand = new RelayCommand(() => IsFullscreen = !IsFullscreen);
+        OpenSettingsCommand = new RelayCommand(() => IsSettingsOpen = true);
+        CloseSettingsCommand = new RelayCommand(() => IsSettingsOpen = false);
+        UseCurrentAsDefaultFolderCommand = new RelayCommand(
+            () => DefaultFolder = _watchedFolder,
+            () => HasFolder);
+        ClearDefaultFolderCommand = new RelayCommand(
+            () => DefaultFolder = null,
+            () => HasDefaultFolder);
         JumpToLatestCommand = new RelayCommand(JumpToLatest);
         ResetZoomCommand = new RelayCommand(() => ZoomResetRequested?.Invoke(this, EventArgs.Empty));
 
@@ -113,6 +122,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand ToggleWatchSubfoldersCommand { get; }
     public RelayCommand ToggleFilmstripCommand { get; }
     public RelayCommand ToggleFullscreenCommand { get; }
+    public RelayCommand OpenSettingsCommand { get; }
+    public RelayCommand CloseSettingsCommand { get; }
+    public RelayCommand UseCurrentAsDefaultFolderCommand { get; }
+    public RelayCommand ClearDefaultFolderCommand { get; }
     public RelayCommand JumpToLatestCommand { get; }
     public RelayCommand ResetZoomCommand { get; }
 
@@ -130,9 +143,58 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(IsWaitingForImages));
                 OnPropertyChanged(nameof(WatchedFolderName));
                 OnPropertyChanged(nameof(WindowTitle));
+                UseCurrentAsDefaultFolderCommand.RaiseCanExecuteChanged();
             }
         }
     }
+
+    public string? DefaultFolder
+    {
+        get => _settings.DefaultFolder;
+        set
+        {
+            string? normalized = NormalizeOptionalFolder(value);
+            if (!string.Equals(_settings.DefaultFolder, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                _settings.DefaultFolder = normalized;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(HasDefaultFolder));
+                OnPropertyChanged(nameof(DefaultFolderDisplay));
+                ClearDefaultFolderCommand.RaiseCanExecuteChanged();
+                SaveSettings();
+                ShowToast(normalized is null ? "Default folder cleared" : "Default folder saved");
+            }
+        }
+    }
+
+    public bool HasDefaultFolder => !string.IsNullOrWhiteSpace(_settings.DefaultFolder);
+
+    public string DefaultFolderDisplay =>
+        string.IsNullOrWhiteSpace(_settings.DefaultFolder)
+            ? "Not set (starts at last watched folder)"
+            : _settings.DefaultFolder;
+
+    public bool OpenPickerOnLaunch
+    {
+        get => _settings.OpenPickerOnLaunch;
+        set
+        {
+            if (_settings.OpenPickerOnLaunch != value)
+            {
+                _settings.OpenPickerOnLaunch = value;
+                OnPropertyChanged();
+                SaveSettings();
+            }
+        }
+    }
+
+    public bool IsSettingsOpen
+    {
+        get => _isSettingsOpen;
+        set => SetProperty(ref _isSettingsOpen, value);
+    }
+
+    public string SettingsFilePath => _settingsService.SettingsPath;
 
     public string WatchedFolderName =>
         string.IsNullOrEmpty(_watchedFolder)
@@ -397,7 +459,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
     }
 
-    public void InitializeFromStartup(string? commandLinePath)
+    /// <summary>
+    /// Initializes theme and startup folder state.
+    /// Returns true when the UI should immediately open the folder picker on launch.
+    /// </summary>
+    public bool InitializeFromStartup(string? commandLinePath)
     {
         ThemeChanged?.Invoke(this, _settings.Theme);
 
@@ -405,14 +471,68 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         {
             if (TryOpenPath(commandLinePath))
             {
-                return;
+                return false;
             }
+        }
+
+        if (_settings.OpenPickerOnLaunch)
+        {
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_settings.DefaultFolder) &&
+            Directory.Exists(_settings.DefaultFolder))
+        {
+            OpenFolder(_settings.DefaultFolder);
+            return false;
         }
 
         if (!string.IsNullOrWhiteSpace(_settings.LastWatchedFolder) &&
             Directory.Exists(_settings.LastWatchedFolder))
         {
             OpenFolder(_settings.LastWatchedFolder);
+        }
+
+        return false;
+    }
+
+    public string? GetPickerInitialDirectory()
+    {
+        if (!string.IsNullOrWhiteSpace(_settings.DefaultFolder) &&
+            Directory.Exists(_settings.DefaultFolder))
+        {
+            return _settings.DefaultFolder;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_watchedFolder) &&
+            Directory.Exists(_watchedFolder))
+        {
+            return _watchedFolder;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_settings.LastWatchedFolder) &&
+            Directory.Exists(_settings.LastWatchedFolder))
+        {
+            return _settings.LastWatchedFolder;
+        }
+
+        return null;
+    }
+
+    private static string? NormalizeOptionalFolder(string? folderPath)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath))
+        {
+            return null;
+        }
+
+        try
+        {
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderPath.Trim().Trim('"')));
+        }
+        catch
+        {
+            return null;
         }
     }
 

@@ -43,7 +43,10 @@ public partial class App : Application
             cliPath = e.Args[0];
         }
 
-        _viewModel.InitializeFromStartup(cliPath);
+        if (_viewModel.InitializeFromStartup(cliPath))
+        {
+            window.QueueStartupFolderPicker();
+        }
     }
 
     protected override void OnExit(ExitEventArgs e)

@@ -289,6 +289,8 @@ public sealed class LiveBoardTests : IDisposable
 
         var saved = new AppSettings
         {
+            DefaultFolder = _tempRoot,
+            OpenPickerOnLaunch = false,
             LastWatchedFolder = _tempRoot,
             SortMode = SortMode.DateModified,
             Theme = ThemeMode.Light,
@@ -304,6 +306,8 @@ public sealed class LiveBoardTests : IDisposable
         service.Save(saved);
         var loaded = service.Load();
 
+        Assert.Equal(saved.DefaultFolder, loaded.DefaultFolder);
+        Assert.False(loaded.OpenPickerOnLaunch);
         Assert.Equal(saved.LastWatchedFolder, loaded.LastWatchedFolder);
         Assert.Equal(SortMode.DateModified, loaded.SortMode);
         Assert.Equal(ThemeMode.Light, loaded.Theme);
@@ -316,9 +320,58 @@ public sealed class LiveBoardTests : IDisposable
 
         File.WriteAllText(path, "{ broken json");
         var fallback = service.Load();
+        Assert.Null(fallback.DefaultFolder);
+        Assert.True(fallback.OpenPickerOnLaunch);
         Assert.Equal(SortMode.Name, fallback.SortMode);
         Assert.Equal(ThemeMode.Dark, fallback.Theme);
         Assert.Equal(1120, fallback.WindowWidth);
+    }
+
+    [Fact]
+    public void MainViewModel_DefaultFolderAndStartupPickerBehavior()
+    {
+        string defaultDir = Path.Combine(_tempRoot, "default_boards");
+        string lastDir = Path.Combine(_tempRoot, "last_boards");
+        Directory.CreateDirectory(defaultDir);
+        Directory.CreateDirectory(lastDir);
+
+        string settingsPath = Path.Combine(_tempRoot, "startup_settings.json");
+        var settingsService = new SettingsService(settingsPath);
+        var initial = new AppSettings
+        {
+            DefaultFolder = defaultDir,
+            LastWatchedFolder = lastDir,
+            OpenPickerOnLaunch = true
+        };
+
+        using var vm = new MainViewModel(
+            settingsService: settingsService,
+            initialSettings: initial,
+            dispatch: action => action());
+
+        // Default startup opens folder picker seeded at DefaultFolder.
+        bool shouldOpenPicker = vm.InitializeFromStartup(commandLinePath: null);
+        Assert.True(shouldOpenPicker);
+        Assert.Equal(defaultDir, vm.GetPickerInitialDirectory());
+        Assert.Null(vm.WatchedFolder);
+
+        // Passing a CLI path bypasses the startup picker and opens directly.
+        Assert.False(vm.InitializeFromStartup(lastDir));
+        Assert.Equal(lastDir, vm.WatchedFolder);
+
+        // Turning OpenPickerOnLaunch off opens DefaultFolder directly on next startup.
+        vm.OpenPickerOnLaunch = false;
+        using var vmDirect = new MainViewModel(
+            settingsService: settingsService,
+            dispatch: action => action());
+        Assert.False(vmDirect.InitializeFromStartup(commandLinePath: null));
+        Assert.Equal(defaultDir, vmDirect.WatchedFolder);
+
+        // Clearing DefaultFolder falls back to LastWatchedFolder for picker initial dir.
+        vmDirect.ClearDefaultFolderCommand.Execute(null);
+        Assert.False(vmDirect.HasDefaultFolder);
+        Assert.Equal(defaultDir, vmDirect.GetPickerInitialDirectory()); // currently watched folder takes precedence
+        Assert.Null(settingsService.Load().DefaultFolder);
     }
 
     [Fact]
