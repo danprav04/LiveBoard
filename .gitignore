@@ -1,0 +1,26 @@
+# .NET / Visual Studio
+bin/
+obj/
+publish/
+out/
+dist/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+.vs/
+.vscode/
+.idea/
+*.log
+*.tmp
+*.cache
+TestResults/
+coverage/
+*.trx
+*.nupkg
+*.snupkg
+artifacts/
+# OS generated
+Thumbs.db
+Desktop.ini
+.DS_Store

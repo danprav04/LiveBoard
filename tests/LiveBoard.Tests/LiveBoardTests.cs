@@ -1,0 +1,489 @@
+using System.IO;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using LiveBoard.Models;
+using LiveBoard.Services;
+using LiveBoard.ViewModels;
+
+namespace LiveBoard.Tests;
+
+public sealed class LiveBoardTests : IDisposable
+{
+    private readonly string _tempRoot;
+
+    public LiveBoardTests()
+    {
+        _tempRoot = Path.Combine(Path.GetTempPath(), "LiveBoardTests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(_tempRoot);
+    }
+
+    public void Dispose()
+    {
+        try
+        {
+            if (Directory.Exists(_tempRoot))
+            {
+                Directory.Delete(_tempRoot, recursive: true);
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    [Fact]
+    public void NaturalSort_MatchesWindowsExplorerOrder()
+    {
+        var names = new[]
+        {
+            "10.jpg",
+            "2.jpg",
+            "1.jpg",
+            "02 - Flow.png",
+            "10 - End.png",
+            "01 - Intro.png",
+            "slide_20.webp",
+            "slide_3.webp"
+        };
+
+        var items = names
+            .Select(n => new ImageItem(Path.Combine(_tempRoot, n), n, n, 100, DateTime.UtcNow))
+            .ToList();
+
+        items.Sort(ImageItemComparer.ByName);
+        var sorted = items.Select(i => i.FileName).ToList();
+
+        Assert.Equal(
+            new[]
+            {
+                "01 - Intro.png",
+                "1.jpg",
+                "02 - Flow.png",
+                "2.jpg",
+                "10 - End.png",
+                "10.jpg",
+                "slide_3.webp",
+                "slide_20.webp"
+            },
+            sorted);
+    }
+
+    [Fact]
+    public void DateModifiedSort_OrdersOldestToNewest()
+    {
+        var t1 = new DateTime(2026, 1, 1, 10, 0, 0, DateTimeKind.Utc);
+        var t2 = t1.AddSeconds(5);
+        var t3 = t1.AddSeconds(10);
+
+        var items = new List<ImageItem>
+        {
+            new("c.png", "c.png", "c.png", 10, t2),
+            new("z.png", "z.png", "z.png", 10, t1),
+            new("a.png", "a.png", "a.png", 10, t3),
+        };
+
+        items.Sort(ImageItemComparer.ByDateModified);
+        Assert.Equal(new[] { "z.png", "c.png", "a.png" }, items.Select(i => i.FileName));
+    }
+
+    [Fact]
+    public void FileFilter_IgnoresTempHiddenDotAndZeroByteFiles()
+    {
+        string dotRoot = Path.Combine(_tempRoot, ".hidden-parent-root");
+        Directory.CreateDirectory(dotRoot);
+
+        string validPng = WritePng(Path.Combine(dotRoot, "board.png"), 8, 8, Colors.CornflowerBlue);
+        string validJpg = WriteJpeg(Path.Combine(dotRoot, "photo.JPG"), 8, 8, Colors.Orange);
+        string validJpeg = WriteJpeg(Path.Combine(dotRoot, "alt.jpeg"), 8, 8, Colors.Green);
+        string validWebp = WriteMinimalWebp(Path.Combine(dotRoot, "tiny.webp"));
+
+        string dotFile = WritePng(Path.Combine(dotRoot, ".draft.png"), 4, 4, Colors.Red);
+        string tmpFile = Path.Combine(dotRoot, "saving.tmp");
+        File.WriteAllBytes(tmpFile, File.ReadAllBytes(validPng));
+        string compoundTmp = Path.Combine(dotRoot, "slide.png.tmp");
+        File.WriteAllBytes(compoundTmp, File.ReadAllBytes(validPng));
+        string partFile = Path.Combine(dotRoot, "slide.jpg.part");
+        File.WriteAllBytes(partFile, File.ReadAllBytes(validPng));
+        string crDownload = Path.Combine(dotRoot, "slide.webp.crdownload");
+        File.WriteAllBytes(crDownload, File.ReadAllBytes(validPng));
+        string zeroByte = Path.Combine(dotRoot, "empty.png");
+        File.WriteAllBytes(zeroByte, Array.Empty<byte>());
+        string hiddenAttr = WritePng(Path.Combine(dotRoot, "hidden.png"), 4, 4, Colors.Black);
+        File.SetAttributes(hiddenAttr, FileAttributes.Hidden);
+
+        string dotSubDir = Path.Combine(dotRoot, ".cache");
+        Directory.CreateDirectory(dotSubDir);
+        string insideDotDir = WritePng(Path.Combine(dotSubDir, "thumb.png"), 4, 4, Colors.White);
+
+        Assert.True(FileFilter.TryBuildImageItem(dotRoot, validPng, out _));
+        Assert.True(FileFilter.TryBuildImageItem(dotRoot, validJpg, out _));
+        Assert.True(FileFilter.TryBuildImageItem(dotRoot, validJpeg, out _));
+        Assert.True(FileFilter.TryBuildImageItem(dotRoot, validWebp, out _));
+
+        Assert.False(FileFilter.TryBuildImageItem(dotRoot, dotFile, out _));
+        Assert.False(FileFilter.TryBuildImageItem(dotRoot, tmpFile, out _));
+        Assert.False(FileFilter.TryBuildImageItem(dotRoot, compoundTmp, out _));
+        Assert.False(FileFilter.TryBuildImageItem(dotRoot, partFile, out _));
+        Assert.False(FileFilter.TryBuildImageItem(dotRoot, crDownload, out _));
+        Assert.False(FileFilter.TryBuildImageItem(dotRoot, zeroByte, out _));
+        Assert.False(FileFilter.TryBuildImageItem(dotRoot, hiddenAttr, out _));
+        Assert.False(FileFilter.TryBuildImageItem(dotRoot, insideDotDir, out _));
+    }
+
+    [Fact]
+    public async Task ImageLoader_LoadsWithoutLockingFile_PngJpgAndWebp()
+    {
+        var loader = new ImageLoaderService();
+        string png = WritePng(Path.Combine(_tempRoot, "lock_test.png"), 32, 24, Colors.Teal);
+        byte[] replacement = File.ReadAllBytes(png);
+        string jpg = WriteJpeg(Path.Combine(_tempRoot, "lock_test.jpg"), 40, 20, Colors.Coral);
+        string webp = WriteMinimalWebp(Path.Combine(_tempRoot, "lock_test.webp"));
+
+        foreach (var (path, expectedW, expectedH) in new[] { (png, 32, 24), (jpg, 40, 20), (webp, 1, 1) })
+        {
+            var result = await loader.LoadFullImageAsync(path, CancellationToken.None);
+            Assert.True(result.IsSuccess, $"Expected {Path.GetFileName(path)} to load, error={result.ErrorMessage}");
+            Assert.NotNull(result.Image);
+            Assert.True(result.Image!.IsFrozen);
+            Assert.Equal(expectedW, result.PixelWidth);
+            Assert.Equal(expectedH, result.PixelHeight);
+
+            // Prove zero disk lock: open exclusively, overwrite, and delete immediately.
+            using (var exclusive = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                Assert.True(exclusive.Length > 0);
+            }
+
+            File.WriteAllBytes(path, replacement);
+            File.Delete(path);
+            Assert.False(File.Exists(path));
+        }
+    }
+
+    [Fact]
+    public async Task ImageLoader_RetriesUntilIncompleteFileFinishesWriting()
+    {
+        var loader = new ImageLoaderService();
+        string tempPngSrc = WritePng(Path.Combine(_tempRoot, "src_complete.png"), 20, 16, Colors.MediumPurple);
+        byte[] fullBytes = File.ReadAllBytes(tempPngSrc);
+        string targetPath = Path.Combine(_tempRoot, "still_writing.png");
+
+        // Write truncated PNG missing IEND.
+        File.WriteAllBytes(targetPath, fullBytes[..(fullBytes.Length / 2)]);
+
+        var loadTask = loader.LoadFullImageAsync(targetPath, CancellationToken.None, maxWaitMs: 3000);
+
+        await Task.Delay(220);
+        // Simulate writer completing flush into target path.
+        using (var fs = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+        {
+            fs.Write(fullBytes);
+            fs.Flush();
+        }
+
+        var result = await loadTask;
+        Assert.True(result.IsSuccess, result.ErrorMessage);
+        Assert.Equal(20, result.PixelWidth);
+        Assert.Equal(16, result.PixelHeight);
+    }
+
+    [Fact]
+    public async Task FolderWatcher_DetectsAddModifyRenameDeleteAndSubfolders()
+    {
+        string watchDir = Path.Combine(_tempRoot, "watch");
+        string subDir = Path.Combine(watchDir, "nested");
+        Directory.CreateDirectory(subDir);
+
+        var snapshots = new List<FolderSnapshotEventArgs>();
+        var signal = new SemaphoreSlim(0);
+        using var watcher = new FolderWatcherService(TimeSpan.FromMilliseconds(350));
+        watcher.SnapshotUpdated += (_, e) =>
+        {
+            lock (snapshots) snapshots.Add(e);
+            signal.Release();
+        };
+
+        watcher.StartWatching(watchDir, watchSubfolders: false, SortMode.Name);
+
+        // Initial empty scan.
+        var initial = await WaitForSnapshotAsync(snapshots, signal, s => s.Kind == FolderSnapshotKind.Initial);
+        Assert.Empty(initial.Items);
+
+        // Temp file and nested file (while WatchSubfolders is false) should be ignored.
+        File.WriteAllBytes(Path.Combine(watchDir, "ignore.tmp"), new byte[] { 1, 2, 3 });
+        WritePng(Path.Combine(subDir, "sub.png"), 10, 10, Colors.Gold);
+
+        // Valid add.
+        string file1 = WritePng(Path.Combine(watchDir, "01.png"), 10, 10, Colors.DodgerBlue);
+        var added = await WaitForSnapshotAsync(snapshots, signal, s => s.Added.Any(a => a.FileName == "01.png"));
+        Assert.Single(added.Items);
+
+        // Modify.
+        await Task.Delay(50);
+        WritePng(file1, 16, 12, Colors.Crimson);
+        await WaitForSnapshotAsync(snapshots, signal, s => s.Modified.Any(m => m.FileName == "01.png"));
+
+        // Rename.
+        string file1Renamed = Path.Combine(watchDir, "01_renamed.png");
+        File.Move(file1, file1Renamed);
+        var renamed = await WaitForSnapshotAsync(
+            snapshots,
+            signal,
+            s => s.Items.Any(i => i.FileName == "01_renamed.png") && !s.Items.Any(i => i.FileName == "01.png"));
+        Assert.Single(renamed.Items);
+        Assert.Contains("01_renamed.png", renamed.Items[0].FileName);
+
+        // Delete.
+        File.Delete(file1Renamed);
+        var deleted = await WaitForSnapshotAsync(snapshots, signal, s => s.Items.Count == 0 && s.DeletedPaths.Count > 0);
+        Assert.Empty(deleted.Items);
+
+        // Now watch subfolders.
+        watcher.StartWatching(watchDir, watchSubfolders: true, SortMode.Name);
+        var withSub = await WaitForSnapshotAsync(
+            snapshots,
+            signal,
+            s => s.Kind == FolderSnapshotKind.Initial && s.Items.Any(i => i.FileName == "sub.png"));
+        Assert.Single(withSub.Items);
+    }
+
+    [Fact]
+    public async Task ThumbnailCache_EnforcesBoundedLruAndNoLocking()
+    {
+        var loader = new ImageLoaderService();
+        using var cache = new ThumbnailCache(loader, capacity: 4, targetHeight: 32, maxWidth: 64, maxConcurrency: 2);
+
+        var keys = new List<ThumbnailCacheKey>();
+        for (int i = 0; i < 6; i++)
+        {
+            string p = WritePng(Path.Combine(_tempRoot, $"thumb_{i}.png"), 40, 30, Colors.SlateBlue);
+            var info = new FileInfo(p);
+            keys.Add(new ThumbnailCacheKey(p, info.Length, info.LastWriteTimeUtc.Ticks));
+        }
+
+        foreach (var key in keys)
+        {
+            var bmp = await cache.GetOrLoadAsync(key, CancellationToken.None);
+            Assert.NotNull(bmp);
+            Assert.True(bmp!.IsFrozen);
+        }
+
+        Assert.Equal(4, cache.Count);
+        Assert.False(cache.TryGetCached(keys[0], out _));
+        Assert.False(cache.TryGetCached(keys[1], out _));
+        Assert.True(cache.TryGetCached(keys[5], out _));
+
+        // Verify no file locks held.
+        foreach (var key in keys)
+        {
+            File.Delete(key.FullPath);
+            Assert.False(File.Exists(key.FullPath));
+        }
+    }
+
+    [Fact]
+    public void SettingsService_RoundTripsAndSanitizesCorruptJson()
+    {
+        string path = Path.Combine(_tempRoot, "settings", "settings.json");
+        var service = new SettingsService(path);
+
+        var saved = new AppSettings
+        {
+            LastWatchedFolder = _tempRoot,
+            SortMode = SortMode.DateModified,
+            Theme = ThemeMode.Light,
+            AlwaysOnTop = true,
+            WatchSubfolders = true,
+            WindowLeft = 100,
+            WindowTop = 80,
+            WindowWidth = 1280,
+            WindowHeight = 800,
+            IsMaximized = false
+        };
+
+        service.Save(saved);
+        var loaded = service.Load();
+
+        Assert.Equal(saved.LastWatchedFolder, loaded.LastWatchedFolder);
+        Assert.Equal(SortMode.DateModified, loaded.SortMode);
+        Assert.Equal(ThemeMode.Light, loaded.Theme);
+        Assert.True(loaded.AlwaysOnTop);
+        Assert.True(loaded.WatchSubfolders);
+        Assert.Equal(100, loaded.WindowLeft);
+        Assert.Equal(80, loaded.WindowTop);
+        Assert.Equal(1280, loaded.WindowWidth);
+        Assert.Equal(800, loaded.WindowHeight);
+
+        File.WriteAllText(path, "{ broken json");
+        var fallback = service.Load();
+        Assert.Equal(SortMode.Name, fallback.SortMode);
+        Assert.Equal(ThemeMode.Dark, fallback.Theme);
+        Assert.Equal(1120, fallback.WindowWidth);
+    }
+
+    [Fact]
+    public async Task MainViewModel_HandlesAutoFollowBannerDeleteAndEmptyRecovery()
+    {
+        string boardDir = Path.Combine(_tempRoot, "board");
+        Directory.CreateDirectory(boardDir);
+        WritePng(Path.Combine(boardDir, "1.png"), 12, 12, Colors.Navy);
+        WritePng(Path.Combine(boardDir, "2.png"), 12, 12, Colors.ForestGreen);
+
+        string settingsPath = Path.Combine(_tempRoot, "vm_settings.json");
+        using var watcher = new FolderWatcherService(TimeSpan.FromMilliseconds(250));
+        using var vm = new MainViewModel(
+            watcher: watcher,
+            settingsService: new SettingsService(settingsPath),
+            dispatch: action => action());
+
+        var toasts = new List<string>();
+        vm.ToastTriggered += (_, t) => toasts.Add(t);
+
+        vm.OpenFolder(boardDir);
+        await WaitUntilAsync(() => vm.Items.Count == 2 && vm.CurrentImage is not null);
+        Assert.Equal("1 / 2", vm.CounterText);
+        Assert.DoesNotContain(toasts, t => t.StartsWith("New image"));
+
+        // Auto-Follow ON: new slide jumps straight to 3 / 3 with toast.
+        string file3 = WritePng(Path.Combine(boardDir, "3.png"), 16, 16, Colors.OrangeRed);
+        await WaitUntilAsync(() => vm.Items.Count == 3 && vm.CurrentFileName == "3.png" && vm.CurrentImage?.PixelWidth == 16);
+        Assert.Equal("3 / 3", vm.CounterText);
+        Assert.Contains(toasts, t => t.Contains("New image") && t.Contains("3 / 3"));
+
+        // Auto-Follow OFF: stay on 3 / 3, show clickable Jump banner.
+        vm.AutoFollow = false;
+        string file4 = WritePng(Path.Combine(boardDir, "4.png"), 20, 20, Colors.Magenta);
+        await WaitUntilAsync(() => vm.Items.Count == 4 && vm.HasNewImageBanner);
+        Assert.Equal("3 / 4", vm.CounterText);
+        Assert.Equal("3.png", vm.CurrentFileName);
+
+        vm.JumpToLatestCommand.Execute(null);
+        await WaitUntilAsync(() => vm.CurrentFileName == "4.png" && vm.CurrentImage?.PixelWidth == 20);
+        Assert.False(vm.HasNewImageBanner);
+        Assert.Equal("4 / 4", vm.CounterText);
+
+        // Delete currently viewed image -> steps cleanly to 3 / 3.
+        File.Delete(file4);
+        await WaitUntilAsync(() => vm.Items.Count == 3 && vm.CurrentFileName == "3.png");
+        Assert.Equal("3 / 3", vm.CounterText);
+
+        // Delete non-current image (1.png) -> stays on 3.png (now 2 / 2).
+        File.Delete(Path.Combine(boardDir, "1.png"));
+        await WaitUntilAsync(() => vm.Items.Count == 2 && vm.CounterText == "2 / 2");
+        Assert.Equal("3.png", vm.CurrentFileName);
+
+        // Delete remaining -> waiting state.
+        File.Delete(Path.Combine(boardDir, "2.png"));
+        File.Delete(file3);
+        await WaitUntilAsync(() => vm.IsWaitingForImages && vm.CurrentImage is null);
+        Assert.Equal("0 / 0", vm.CounterText);
+
+        // Adding while empty auto-displays even when AutoFollow is OFF.
+        WritePng(Path.Combine(boardDir, "fresh.png"), 24, 18, Colors.Cyan);
+        await WaitUntilAsync(() => vm.HasImages && vm.CurrentFileName == "fresh.png" && vm.CurrentImage?.PixelWidth == 24);
+        Assert.Equal("1 / 1", vm.CounterText);
+    }
+
+    private static async Task<FolderSnapshotEventArgs> WaitForSnapshotAsync(
+        List<FolderSnapshotEventArgs> snapshots,
+        SemaphoreSlim signal,
+        Func<FolderSnapshotEventArgs, bool> predicate,
+        int timeoutMs = 4000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (true)
+        {
+            lock (snapshots)
+            {
+                var match = snapshots.LastOrDefault(predicate);
+                if (match is not null)
+                {
+                    return match;
+                }
+            }
+
+            int remaining = (int)(deadline - Environment.TickCount64);
+            if (remaining <= 0)
+            {
+                throw new TimeoutException("Timed out waiting for expected folder snapshot.");
+            }
+
+            await signal.WaitAsync(Math.Min(remaining, 150));
+        }
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, int timeoutMs = 5000)
+    {
+        var deadline = Environment.TickCount64 + timeoutMs;
+        while (!condition())
+        {
+            if (Environment.TickCount64 >= deadline)
+            {
+                throw new TimeoutException("Timed out waiting for condition.");
+            }
+
+            await Task.Delay(30);
+        }
+    }
+
+    private static BitmapSource CreateSolidBitmap(int width, int height, Color color)
+    {
+        int stride = width * 4;
+        byte[] pixels = new byte[height * stride];
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            pixels[i] = color.B;
+            pixels[i + 1] = color.G;
+            pixels[i + 2] = color.R;
+            pixels[i + 3] = 255;
+        }
+
+        var bmp = BitmapSource.Create(
+            width,
+            height,
+            96,
+            96,
+            PixelFormats.Bgra32,
+            null,
+            pixels,
+            stride);
+        bmp.Freeze();
+        return bmp;
+    }
+
+    private static string WritePng(string path, int width, int height, Color color)
+    {
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(CreateSolidBitmap(width, height, color)));
+        using var fs = File.Create(path);
+        encoder.Save(fs);
+        return path;
+    }
+
+    private static string WriteJpeg(string path, int width, int height, Color color)
+    {
+        var encoder = new JpegBitmapEncoder { QualityLevel = 90 };
+        encoder.Frames.Add(BitmapFrame.Create(CreateSolidBitmap(width, height, color)));
+        using var fs = File.Create(path);
+        encoder.Save(fs);
+        return path;
+    }
+
+    private static string WriteMinimalWebp(string path)
+    {
+        // Valid 1x1 lossless WebP (VP8L) image, 30 bytes.
+        byte[] bytes =
+        {
+            0x52, 0x49, 0x46, 0x46, 0x16, 0x00, 0x00, 0x00,
+            0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x4C,
+            0x0A, 0x00, 0x00, 0x00, 0x2F, 0x00, 0x00, 0x00,
+            0x10, 0x07, 0x10, 0x11, 0x11, 0x88, 0x88, 0xFE,
+            0x07, 0x00
+        };
+        // Fix RIFF size field: total length - 8 = 26 (0x1A), VP8L chunk size = 14 (0x0E)
+        bytes[4] = (byte)(bytes.Length - 8);
+        bytes[16] = (byte)(bytes.Length - 20);
+        File.WriteAllBytes(path, bytes);
+        return path;
+    }
+}

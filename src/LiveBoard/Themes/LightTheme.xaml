@@ -1,0 +1,45 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Light Whiteboard Palette (#F8F9FA crisp base) -->
+    <SolidColorBrush x:Key="CanvasBackground" Color="#F8F9FA" />
+    <SolidColorBrush x:Key="SurfaceGlass" Color="#EEFFFFFF" />
+    <SolidColorBrush x:Key="SurfaceCard" Color="#F5FFFFFF" />
+    <SolidColorBrush x:Key="SurfaceOverlay" Color="#E0F8F9FA" />
+    <SolidColorBrush x:Key="SurfaceSubtle" Color="#F1F3F5" />
+    <SolidColorBrush x:Key="SurfaceHover" Color="#12000000" />
+    <SolidColorBrush x:Key="SurfacePressed" Color="#1E000000" />
+    <SolidColorBrush x:Key="SurfaceThumbIdle" Color="#FFE9ECEF" />
+
+    <!-- Crisp Hairline Borders -->
+    <SolidColorBrush x:Key="BorderHairline" Color="#1C000000" />
+    <SolidColorBrush x:Key="BorderCard" Color="#18000000" />
+    <SolidColorBrush x:Key="BorderTopSpecular" Color="#AAFFFFFF" />
+    <SolidColorBrush x:Key="DividerBrush" Color="#16000000" />
+
+    <!-- Text Hierarchy -->
+    <SolidColorBrush x:Key="TextPrimary" Color="#111827" />
+    <SolidColorBrush x:Key="TextSecondary" Color="#4B5563" />
+    <SolidColorBrush x:Key="TextMuted" Color="#6B7280" />
+
+    <!-- Single-Accent System (Indigo + Emerald Live Dot) -->
+    <SolidColorBrush x:Key="AccentBrush" Color="#4F46E5" />
+    <SolidColorBrush x:Key="AccentHoverBrush" Color="#4338CA" />
+    <SolidColorBrush x:Key="AccentSoftFill" Color="#1C4F46E5" />
+    <SolidColorBrush x:Key="AccentSoftBorder" Color="#664F46E5" />
+    <SolidColorBrush x:Key="AccentTextBrush" Color="#3730A3" />
+    <SolidColorBrush x:Key="AccentSolidText" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="LiveDotBrush" Color="#059669" />
+    <SolidColorBrush x:Key="LiveSoftFill" Color="#18059669" />
+    <SolidColorBrush x:Key="LiveSoftBorder" Color="#55059669" />
+    <SolidColorBrush x:Key="LiveTextBrush" Color="#047857" />
+
+    <!-- Kbd keycap & Shadow -->
+    <SolidColorBrush x:Key="KbdBackground" Color="#F1F5F9" />
+    <SolidColorBrush x:Key="KbdBorder" Color="#1E000000" />
+    <SolidColorBrush x:Key="KbdText" Color="#475569" />
+    <SolidColorBrush x:Key="DropScrimBrush" Color="#DDF8F9FA" />
+    <SolidColorBrush x:Key="BadgeOnImageBg" Color="#BA0E1117" />
+    <Color x:Key="ShadowColor">#111827</Color>
+
+</ResourceDictionary>

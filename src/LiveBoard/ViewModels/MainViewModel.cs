@@ -1,0 +1,1100 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Windows;
+using System.Windows.Media.Imaging;
+using LiveBoard.Models;
+using LiveBoard.Services;
+
+namespace LiveBoard.ViewModels;
+
+public sealed class SlideTransitionEventArgs : EventArgs
+{
+    public SlideTransitionEventArgs(bool shouldCrossFade, bool resetZoom)
+    {
+        ShouldCrossFade = shouldCrossFade;
+        ResetZoom = resetZoom;
+    }
+
+    public bool ShouldCrossFade { get; }
+    public bool ResetZoom { get; }
+}
+
+public sealed class MainViewModel : ObservableObject, IDisposable
+{
+    private readonly FolderWatcherService _watcher;
+    private readonly ImageLoaderService _imageLoader;
+    private readonly ThumbnailCache _thumbnailCache;
+    private readonly SettingsService _settingsService;
+    private readonly Action<Action> _dispatch;
+    private readonly AppSettings _settings;
+
+    private CancellationTokenSource? _activeLoadCts;
+    private long _loadRequestId;
+    private CancellationTokenSource? _pendingNewLoadCts;
+    private long _pendingNewRequestId;
+
+    private string? _watchedFolder;
+    private string? _currentPath;
+    private string? _pendingInitialSelectPath;
+    private string? _latestAddedPath;
+    private int _currentIndex = -1;
+    private int _pendingNewCount;
+
+    private BitmapSource? _currentImage;
+    private BitmapSource? _previousImage;
+    private string? _loadErrorMessage;
+    private int _currentPixelWidth;
+    private int _currentPixelHeight;
+    private long _currentFileSize;
+    private DateTime _currentWriteUtc;
+
+    private bool _autoFollow = true;
+    private bool _isFilmstripVisible;
+    private bool _isFullscreen;
+    private int _zoomPercent = 100;
+
+    private bool _hasToast;
+    private string _toastText = string.Empty;
+    private bool _hasNewImageBanner;
+    private string _newImageBannerText = string.Empty;
+    private int _toastSequence;
+    private bool _disposed;
+
+    public MainViewModel(
+        FolderWatcherService? watcher = null,
+        ImageLoaderService? imageLoader = null,
+        ThumbnailCache? thumbnailCache = null,
+        SettingsService? settingsService = null,
+        Action<Action>? dispatch = null,
+        AppSettings? initialSettings = null)
+    {
+        _watcher = watcher ?? new FolderWatcherService();
+        _imageLoader = imageLoader ?? new ImageLoaderService();
+        _thumbnailCache = thumbnailCache ?? new ThumbnailCache(_imageLoader);
+        _settingsService = settingsService ?? new SettingsService();
+        _dispatch = dispatch ?? DefaultDispatch;
+        _settings = (initialSettings ?? _settingsService.Load()).Clone();
+
+        Items = new ObservableCollection<ThumbnailItemViewModel>();
+
+        PrevCommand = new RelayCommand(GoPrevious, () => CanGoPrevious);
+        NextCommand = new RelayCommand(GoNext, () => CanGoNext);
+        FirstCommand = new RelayCommand(GoFirst, () => CanGoPrevious);
+        LastCommand = new RelayCommand(GoLast, () => CanGoNext);
+        ToggleAutoFollowCommand = new RelayCommand(() => AutoFollow = !AutoFollow);
+        ToggleSortModeCommand = new RelayCommand(ToggleSortMode);
+        ToggleThemeCommand = new RelayCommand(ToggleTheme);
+        ToggleAlwaysOnTopCommand = new RelayCommand(() => AlwaysOnTop = !AlwaysOnTop);
+        ToggleWatchSubfoldersCommand = new RelayCommand(() => WatchSubfolders = !WatchSubfolders);
+        ToggleFilmstripCommand = new RelayCommand(() => IsFilmstripVisible = !IsFilmstripVisible);
+        ToggleFullscreenCommand = new RelayCommand(() => IsFullscreen = !IsFullscreen);
+        JumpToLatestCommand = new RelayCommand(JumpToLatest);
+        ResetZoomCommand = new RelayCommand(() => ZoomResetRequested?.Invoke(this, EventArgs.Empty));
+
+        _watcher.SnapshotUpdated += OnWatcherSnapshotUpdated;
+    }
+
+    public event EventHandler<SlideTransitionEventArgs>? SlideDisplayed;
+    public event EventHandler<ThemeMode>? ThemeChanged;
+    public event EventHandler? ZoomResetRequested;
+    public event EventHandler<string>? ToastTriggered;
+    public event EventHandler<int>? ActiveSlideChanged;
+
+    public ObservableCollection<ThumbnailItemViewModel> Items { get; }
+
+    public RelayCommand PrevCommand { get; }
+    public RelayCommand NextCommand { get; }
+    public RelayCommand FirstCommand { get; }
+    public RelayCommand LastCommand { get; }
+    public RelayCommand ToggleAutoFollowCommand { get; }
+    public RelayCommand ToggleSortModeCommand { get; }
+    public RelayCommand ToggleThemeCommand { get; }
+    public RelayCommand ToggleAlwaysOnTopCommand { get; }
+    public RelayCommand ToggleWatchSubfoldersCommand { get; }
+    public RelayCommand ToggleFilmstripCommand { get; }
+    public RelayCommand ToggleFullscreenCommand { get; }
+    public RelayCommand JumpToLatestCommand { get; }
+    public RelayCommand ResetZoomCommand { get; }
+
+    public AppSettings CurrentSettings => _settings.Clone();
+
+    public string? WatchedFolder
+    {
+        get => _watchedFolder;
+        private set
+        {
+            if (SetProperty(ref _watchedFolder, value))
+            {
+                OnPropertyChanged(nameof(HasFolder));
+                OnPropertyChanged(nameof(ShowWelcomeState));
+                OnPropertyChanged(nameof(IsWaitingForImages));
+                OnPropertyChanged(nameof(WatchedFolderName));
+                OnPropertyChanged(nameof(WindowTitle));
+            }
+        }
+    }
+
+    public string WatchedFolderName =>
+        string.IsNullOrEmpty(_watchedFolder)
+            ? string.Empty
+            : Path.GetFileName(Path.TrimEndingDirectorySeparator(_watchedFolder)) is { Length: > 0 } name
+                ? name
+                : _watchedFolder;
+
+    public bool HasFolder => !string.IsNullOrWhiteSpace(_watchedFolder);
+    public bool HasImages => Items.Count > 0;
+    public bool ShowWelcomeState => !HasFolder;
+    public bool IsWaitingForImages => HasFolder && Items.Count == 0;
+    public bool HasLoadError => !string.IsNullOrEmpty(_loadErrorMessage) && HasImages;
+    public bool CanNavigate => Items.Count > 1;
+    public bool CanGoPrevious => _currentIndex > 0;
+    public bool CanGoNext => _currentIndex >= 0 && _currentIndex < Items.Count - 1;
+
+    public int CurrentIndex
+    {
+        get => _currentIndex;
+        private set
+        {
+            if (SetProperty(ref _currentIndex, value))
+            {
+                OnPropertyChanged(nameof(CounterText));
+                OnPropertyChanged(nameof(CanGoPrevious));
+                OnPropertyChanged(nameof(CanGoNext));
+                OnPropertyChanged(nameof(CurrentItem));
+                OnPropertyChanged(nameof(CurrentFileName));
+                OnPropertyChanged(nameof(WindowTitle));
+                PrevCommand.RaiseCanExecuteChanged();
+                NextCommand.RaiseCanExecuteChanged();
+                FirstCommand.RaiseCanExecuteChanged();
+                LastCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public ThumbnailItemViewModel? CurrentItem =>
+        _currentIndex >= 0 && _currentIndex < Items.Count ? Items[_currentIndex] : null;
+
+    public string CurrentFileName => CurrentItem?.FileName ?? string.Empty;
+
+    public string CounterText =>
+        Items.Count == 0 || _currentIndex < 0 ? "0 / 0" : $"{_currentIndex + 1} / {Items.Count}";
+
+    public BitmapSource? CurrentImage
+    {
+        get => _currentImage;
+        private set => SetProperty(ref _currentImage, value);
+    }
+
+    public BitmapSource? PreviousImage
+    {
+        get => _previousImage;
+        private set => SetProperty(ref _previousImage, value);
+    }
+
+    public string? LoadErrorMessage
+    {
+        get => _loadErrorMessage;
+        private set
+        {
+            if (SetProperty(ref _loadErrorMessage, value))
+            {
+                OnPropertyChanged(nameof(HasLoadError));
+            }
+        }
+    }
+
+    public string CurrentImageTooltip
+    {
+        get
+        {
+            var item = CurrentItem;
+            if (item is null) return string.Empty;
+
+            var parts = new List<string> { item.RelativePath };
+            if (_currentPixelWidth > 0 && _currentPixelHeight > 0)
+            {
+                parts.Add($"{_currentPixelWidth} × {_currentPixelHeight}");
+            }
+
+            if (_currentFileSize > 0)
+            {
+                parts.Add(FormatFileSize(_currentFileSize));
+            }
+
+            if (_currentWriteUtc > DateTime.MinValue)
+            {
+                parts.Add(_currentWriteUtc.ToLocalTime().ToString("g"));
+            }
+
+            return string.Join("  •  ", parts);
+        }
+    }
+
+    public bool AutoFollow
+    {
+        get => _autoFollow;
+        set
+        {
+            if (SetProperty(ref _autoFollow, value))
+            {
+                ShowToast(value ? "Auto-Follow on" : "Auto-Follow paused");
+                if (value && _hasNewImageBanner && _latestAddedPath is not null)
+                {
+                    JumpToLatest();
+                }
+            }
+        }
+    }
+
+    public SortMode SortMode
+    {
+        get => _settings.SortMode;
+        private set
+        {
+            if (_settings.SortMode != value)
+            {
+                _settings.SortMode = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(SortLabel));
+                OnPropertyChanged(nameof(SortTooltip));
+                OnPropertyChanged(nameof(IsDateSort));
+                SaveSettings();
+                _watcher.UpdateSortMode(value);
+                ShowToast(value == SortMode.Name ? "Sorted by Name" : "Sorted by Date Modified");
+            }
+        }
+    }
+
+    public bool IsDateSort => _settings.SortMode == SortMode.DateModified;
+    public string SortLabel => _settings.SortMode == SortMode.DateModified ? "Date" : "Name";
+    public string SortTooltip => _settings.SortMode == SortMode.DateModified
+        ? "Sort: Date Modified (oldest → newest). Click to sort by Name."
+        : "Sort: Name (natural order). Click to sort by Date Modified.";
+
+    public ThemeMode Theme
+    {
+        get => _settings.Theme;
+        private set
+        {
+            if (_settings.Theme != value)
+            {
+                _settings.Theme = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsDarkTheme));
+                OnPropertyChanged(nameof(ThemeTooltip));
+                SaveSettings();
+                ThemeChanged?.Invoke(this, value);
+                ShowToast(value == ThemeMode.Dark ? "Dark canvas" : "Light whiteboard");
+            }
+        }
+    }
+
+    public bool IsDarkTheme => _settings.Theme == ThemeMode.Dark;
+    public string ThemeTooltip => IsDarkTheme ? "Switch to light whiteboard (L)" : "Switch to dark canvas (L)";
+
+    public bool AlwaysOnTop
+    {
+        get => _settings.AlwaysOnTop;
+        set
+        {
+            if (_settings.AlwaysOnTop != value)
+            {
+                _settings.AlwaysOnTop = value;
+                OnPropertyChanged();
+                SaveSettings();
+                ShowToast(value ? "Always on top" : "Normal window order");
+            }
+        }
+    }
+
+    public bool WatchSubfolders
+    {
+        get => _settings.WatchSubfolders;
+        set
+        {
+            if (_settings.WatchSubfolders != value)
+            {
+                _settings.WatchSubfolders = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(SubfoldersTooltip));
+                SaveSettings();
+                ShowToast(value ? "Watching subfolders" : "Top folder only");
+                if (!string.IsNullOrWhiteSpace(_watchedFolder) && Directory.Exists(_watchedFolder))
+                {
+                    _watcher.StartWatching(_watchedFolder, value, _settings.SortMode);
+                }
+            }
+        }
+    }
+
+    public string SubfoldersTooltip => WatchSubfolders
+        ? "Watching subfolders (click for top folder only)"
+        : "Top folder only (click to watch subfolders)";
+
+    public bool IsFilmstripVisible
+    {
+        get => _isFilmstripVisible;
+        set => SetProperty(ref _isFilmstripVisible, value);
+    }
+
+    public bool IsFullscreen
+    {
+        get => _isFullscreen;
+        set => SetProperty(ref _isFullscreen, value);
+    }
+
+    public int ZoomPercent
+    {
+        get => _zoomPercent;
+        set
+        {
+            if (SetProperty(ref _zoomPercent, value))
+            {
+                OnPropertyChanged(nameof(IsZoomed));
+                OnPropertyChanged(nameof(ZoomLabel));
+            }
+        }
+    }
+
+    public bool IsZoomed => _zoomPercent != 100;
+    public string ZoomLabel => $"{_zoomPercent}%";
+
+    public bool HasToast
+    {
+        get => _hasToast;
+        private set => SetProperty(ref _hasToast, value);
+    }
+
+    public string ToastText
+    {
+        get => _toastText;
+        private set => SetProperty(ref _toastText, value);
+    }
+
+    public bool HasNewImageBanner
+    {
+        get => _hasNewImageBanner;
+        private set => SetProperty(ref _hasNewImageBanner, value);
+    }
+
+    public string NewImageBannerText
+    {
+        get => _newImageBannerText;
+        private set => SetProperty(ref _newImageBannerText, value);
+    }
+
+    public string WindowTitle
+    {
+        get
+        {
+            if (!HasFolder) return "LiveBoard";
+            if (!string.IsNullOrEmpty(CurrentFileName))
+            {
+                return $"{CurrentFileName} — {WatchedFolderName} — LiveBoard";
+            }
+
+            return $"{WatchedFolderName} — LiveBoard";
+        }
+    }
+
+    public void InitializeFromStartup(string? commandLinePath)
+    {
+        ThemeChanged?.Invoke(this, _settings.Theme);
+
+        if (!string.IsNullOrWhiteSpace(commandLinePath))
+        {
+            if (TryOpenPath(commandLinePath))
+            {
+                return;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(_settings.LastWatchedFolder) &&
+            Directory.Exists(_settings.LastWatchedFolder))
+        {
+            OpenFolder(_settings.LastWatchedFolder);
+        }
+    }
+
+    public bool TryOpenPath(string rawPath)
+    {
+        if (string.IsNullOrWhiteSpace(rawPath)) return false;
+
+        string cleaned = rawPath.Trim().Trim('"');
+        if (cleaned.Length == 0) return false;
+
+        try
+        {
+            string full = Path.GetFullPath(cleaned);
+            if (Directory.Exists(full))
+            {
+                OpenFolder(full);
+                return true;
+            }
+
+            if (File.Exists(full) && FileFilter.IsSupportedExtension(full))
+            {
+                string? dir = Path.GetDirectoryName(full);
+                if (!string.IsNullOrEmpty(dir) && Directory.Exists(dir))
+                {
+                    OpenFolder(dir, initialSelectFilePath: full);
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return false;
+    }
+
+    public void OpenFolder(string folderPath, string? initialSelectFilePath = null)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath)) return;
+
+        string normalized;
+        try
+        {
+            normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folderPath));
+        }
+        catch
+        {
+            return;
+        }
+
+        if (!Directory.Exists(normalized))
+        {
+            return;
+        }
+
+        CancelAllLoads();
+        _thumbnailCache.Clear();
+        ClearNewImageBanner();
+        ReleaseAllItemThumbnails();
+
+        Items.Clear();
+        _currentPath = null;
+        _latestAddedPath = null;
+        _pendingInitialSelectPath = initialSelectFilePath;
+        CurrentIndex = -1;
+        PreviousImage = null;
+        CurrentImage = null;
+        LoadErrorMessage = null;
+        _currentPixelWidth = 0;
+        _currentPixelHeight = 0;
+        _currentFileSize = 0;
+        _currentWriteUtc = DateTime.MinValue;
+        OnPropertyChanged(nameof(CurrentImageTooltip));
+        NotifyCollectionStateChanged();
+
+        WatchedFolder = normalized;
+        _settings.LastWatchedFolder = normalized;
+        SaveSettings();
+
+        _watcher.StartWatching(normalized, _settings.WatchSubfolders, _settings.SortMode);
+    }
+
+    public void GoPrevious()
+    {
+        if (CurrentIndex > 0)
+        {
+            SelectIndex(CurrentIndex - 1, crossFade: true, resetZoom: true);
+        }
+    }
+
+    public void GoNext()
+    {
+        if (CurrentIndex >= 0 && CurrentIndex < Items.Count - 1)
+        {
+            SelectIndex(CurrentIndex + 1, crossFade: true, resetZoom: true);
+        }
+    }
+
+    public void GoFirst()
+    {
+        if (Items.Count > 0 && CurrentIndex != 0)
+        {
+            SelectIndex(0, crossFade: true, resetZoom: true);
+        }
+    }
+
+    public void GoLast()
+    {
+        if (Items.Count > 0 && CurrentIndex != Items.Count - 1)
+        {
+            SelectIndex(Items.Count - 1, crossFade: true, resetZoom: true);
+        }
+    }
+
+    public void SelectItem(ThumbnailItemViewModel? item)
+    {
+        if (item is null) return;
+        int idx = Items.IndexOf(item);
+        if (idx >= 0)
+        {
+            SelectIndex(idx, crossFade: true, resetZoom: true);
+        }
+    }
+
+    public void JumpToLatest()
+    {
+        if (string.IsNullOrEmpty(_latestAddedPath))
+        {
+            if (Items.Count > 0)
+            {
+                SelectIndex(Items.Count - 1, crossFade: true, resetZoom: true);
+            }
+
+            ClearNewImageBanner();
+            return;
+        }
+
+        int idx = FindIndexByPath(_latestAddedPath);
+        if (idx >= 0)
+        {
+            SelectIndex(idx, crossFade: true, resetZoom: true);
+        }
+        else if (Items.Count > 0)
+        {
+            SelectIndex(Items.Count - 1, crossFade: true, resetZoom: true);
+        }
+
+        ClearNewImageBanner();
+    }
+
+    public void CompleteTransition()
+    {
+        PreviousImage = null;
+    }
+
+    public void UpdateWindowBounds(double left, double top, double width, double height, bool isMaximized)
+    {
+        if (!isMaximized)
+        {
+            _settings.WindowLeft = left;
+            _settings.WindowTop = top;
+            _settings.WindowWidth = width;
+            _settings.WindowHeight = height;
+        }
+
+        _settings.IsMaximized = isMaximized;
+        SaveSettings();
+    }
+
+    public void ToggleSortMode() =>
+        SortMode = _settings.SortMode == SortMode.Name ? SortMode.DateModified : SortMode.Name;
+
+    public void ToggleTheme() =>
+        Theme = _settings.Theme == ThemeMode.Dark ? ThemeMode.Light : ThemeMode.Dark;
+
+    private void OnWatcherSnapshotUpdated(object? sender, FolderSnapshotEventArgs e)
+    {
+        _dispatch(() =>
+        {
+            if (_disposed) return;
+            if (!string.Equals(e.RootFolder, _watchedFolder, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            ApplySnapshot(e);
+        });
+    }
+
+    private void ApplySnapshot(FolderSnapshotEventArgs snapshot)
+    {
+        // Invalidate removed thumbnails promptly.
+        foreach (string deleted in snapshot.DeletedPaths)
+        {
+            _thumbnailCache.RemovePath(deleted);
+        }
+
+        foreach (var (oldPath, _) in snapshot.RenamedPaths)
+        {
+            _thumbnailCache.RemovePath(oldPath);
+        }
+
+        // Preserve selection across renames.
+        if (_currentPath is not null && snapshot.RenamedPaths.TryGetValue(_currentPath, out string? renamedCurrent))
+        {
+            _currentPath = renamedCurrent;
+        }
+
+        if (_latestAddedPath is not null && snapshot.RenamedPaths.TryGetValue(_latestAddedPath, out string? renamedLatest))
+        {
+            _latestAddedPath = renamedLatest;
+        }
+
+        int previousIndex = _currentIndex;
+        bool currentWasDeleted = _currentPath is not null &&
+            snapshot.DeletedPaths.Any(p => string.Equals(p, _currentPath, StringComparison.OrdinalIgnoreCase));
+        bool currentWasModified = _currentPath is not null &&
+            snapshot.Modified.Any(m => string.Equals(m.FullPath, _currentPath, StringComparison.OrdinalIgnoreCase));
+        bool latestWasDeleted = _latestAddedPath is not null &&
+            snapshot.DeletedPaths.Any(p => string.Equals(p, _latestAddedPath, StringComparison.OrdinalIgnoreCase));
+
+        SyncItemsCollection(snapshot.Items, snapshot.RenamedPaths);
+        NotifyCollectionStateChanged();
+
+        if (Items.Count == 0)
+        {
+            CancelAllLoads();
+            ClearNewImageBanner();
+            _currentPath = null;
+            _latestAddedPath = null;
+            _pendingInitialSelectPath = null;
+            CurrentIndex = -1;
+            PreviousImage = null;
+            CurrentImage = null;
+            LoadErrorMessage = null;
+            _currentPixelWidth = 0;
+            _currentPixelHeight = 0;
+            _currentFileSize = 0;
+            _currentWriteUtc = DateTime.MinValue;
+            OnPropertyChanged(nameof(CurrentImageTooltip));
+            return;
+        }
+
+        if (snapshot.Kind == FolderSnapshotKind.Initial)
+        {
+            int targetIdx = 0;
+            if (!string.IsNullOrEmpty(_pendingInitialSelectPath))
+            {
+                int found = FindIndexByPath(_pendingInitialSelectPath);
+                if (found >= 0) targetIdx = found;
+                _pendingInitialSelectPath = null;
+            }
+
+            SelectIndex(targetIdx, crossFade: false, resetZoom: true);
+            return;
+        }
+
+        // Update current index cleanly after sorting / additions / deletions.
+        if (currentWasDeleted)
+        {
+            int nextIdx = Math.Clamp(previousIndex, 0, Items.Count - 1);
+            if (latestWasDeleted)
+            {
+                ClearNewImageBanner();
+                _latestAddedPath = null;
+            }
+
+            SelectIndex(nextIdx, crossFade: true, resetZoom: true);
+        }
+        else if (_currentPath is not null)
+        {
+            int newIdx = FindIndexByPath(_currentPath);
+            if (newIdx >= 0)
+            {
+                CurrentIndex = newIdx;
+                UpdateActiveFlags();
+                if (currentWasModified)
+                {
+                    StartLoadingSlide(Items[newIdx].Item, crossFade: true, resetZoom: false, toastText: null);
+                }
+            }
+            else
+            {
+                SelectIndex(Math.Clamp(previousIndex, 0, Items.Count - 1), crossFade: true, resetZoom: true);
+            }
+        }
+
+        if (latestWasDeleted)
+        {
+            ClearNewImageBanner();
+            _latestAddedPath = null;
+        }
+
+        if (snapshot.Added.Count > 0)
+        {
+            // Pick the newest added item by write timestamp (stable fallback: last in snapshot.Added).
+            ImageItem newest = snapshot.Added
+                .OrderBy(a => a.LastWriteTimeUtc)
+                .ThenBy(a => a.RelativePath, NaturalStringComparer.Instance)
+                .Last();
+
+            _latestAddedPath = newest.FullPath;
+
+            // If waiting on an empty folder, always auto-display the first image that arrives.
+            if (CurrentIndex < 0 || _currentPath is null)
+            {
+                StartLoadingNewArrival(newest, showToast: true);
+            }
+            else if (_autoFollow)
+            {
+                ClearNewImageBanner();
+                StartLoadingNewArrival(newest, showToast: true);
+            }
+            else
+            {
+                _pendingNewCount += snapshot.Added.Count;
+                NewImageBannerText = _pendingNewCount == 1
+                    ? "New image added  →  Jump to latest"
+                    : $"{_pendingNewCount} new images added  →  Jump to latest";
+                HasNewImageBanner = true;
+            }
+        }
+    }
+
+    private void StartLoadingNewArrival(ImageItem targetItem, bool showToast)
+    {
+        CancelPendingNewLoad();
+        var cts = new CancellationTokenSource();
+        _pendingNewLoadCts = cts;
+        long reqId = ++_pendingNewRequestId;
+
+        _ = Task.Run(async () =>
+        {
+            LoadedImageResult result;
+            bool cancelled;
+            try
+            {
+                result = await _imageLoader.LoadFullImageAsync(targetItem.FullPath, cts.Token).ConfigureAwait(false);
+                cancelled = cts.IsCancellationRequested;
+            }
+            catch (OperationCanceledException)
+            {
+                cts.Dispose();
+                return;
+            }
+
+            cts.Dispose();
+
+            _dispatch(() =>
+            {
+                if (_disposed || reqId != _pendingNewRequestId || cancelled)
+                {
+                    return;
+                }
+
+                _pendingNewLoadCts = null;
+
+                if (result.FileDisappeared)
+                {
+                    return;
+                }
+
+                int idx = FindIndexByPath(targetItem.FullPath);
+                if (idx < 0)
+                {
+                    return;
+                }
+
+                // Cancel any older manual navigation load so the newest decoded frame wins cleanly.
+                CancelActiveLoad();
+
+                bool hadPriorImage = CurrentImage is not null;
+                _currentPath = targetItem.FullPath;
+                CurrentIndex = idx;
+                UpdateActiveFlags();
+                ActiveSlideChanged?.Invoke(this, idx);
+                ApplyLoadedResult(result, crossFade: hadPriorImage, resetZoom: true);
+
+                if (showToast && result.IsSuccess)
+                {
+                    ShowToast($"New image  •  {idx + 1} / {Items.Count}");
+                }
+            });
+        });
+    }
+
+    private void SelectIndex(int index, bool crossFade, bool resetZoom)
+    {
+        if (index < 0 || index >= Items.Count) return;
+
+        CancelPendingNewLoad();
+
+        var itemVm = Items[index];
+        _currentPath = itemVm.FullPath;
+        CurrentIndex = index;
+        UpdateActiveFlags();
+        ActiveSlideChanged?.Invoke(this, index);
+
+        if (_latestAddedPath is not null &&
+            string.Equals(_currentPath, _latestAddedPath, StringComparison.OrdinalIgnoreCase))
+        {
+            ClearNewImageBanner();
+        }
+
+        StartLoadingSlide(itemVm.Item, crossFade, resetZoom, toastText: null);
+    }
+
+    private void StartLoadingSlide(ImageItem item, bool crossFade, bool resetZoom, string? toastText)
+    {
+        CancelActiveLoad();
+        var cts = new CancellationTokenSource();
+        _activeLoadCts = cts;
+        long reqId = ++_loadRequestId;
+
+        _ = Task.Run(async () =>
+        {
+            LoadedImageResult result;
+            bool cancelled;
+            try
+            {
+                result = await _imageLoader.LoadFullImageAsync(item.FullPath, cts.Token).ConfigureAwait(false);
+                cancelled = cts.IsCancellationRequested;
+            }
+            catch (OperationCanceledException)
+            {
+                cts.Dispose();
+                return;
+            }
+
+            cts.Dispose();
+
+            _dispatch(() =>
+            {
+                if (_disposed || reqId != _loadRequestId || cancelled)
+                {
+                    return;
+                }
+
+                _activeLoadCts = null;
+
+                if (result.FileDisappeared)
+                {
+                    _watcher.RequestImmediateScan();
+                    return;
+                }
+
+                if (!string.Equals(_currentPath, item.FullPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                ApplyLoadedResult(result, crossFade && CurrentImage is not null, resetZoom);
+                if (toastText is not null && result.IsSuccess)
+                {
+                    ShowToast(toastText);
+                }
+            });
+        });
+    }
+
+    private void ApplyLoadedResult(LoadedImageResult result, bool crossFade, bool resetZoom)
+    {
+        if (result.IsSuccess && result.Image is not null)
+        {
+            LoadErrorMessage = null;
+            _currentPixelWidth = result.PixelWidth;
+            _currentPixelHeight = result.PixelHeight;
+            _currentFileSize = result.FileSize;
+            _currentWriteUtc = result.LastWriteTimeUtc;
+            OnPropertyChanged(nameof(CurrentImageTooltip));
+
+            if (crossFade && CurrentImage is not null)
+            {
+                PreviousImage = CurrentImage;
+                CurrentImage = result.Image;
+                SlideDisplayed?.Invoke(this, new SlideTransitionEventArgs(shouldCrossFade: true, resetZoom));
+            }
+            else
+            {
+                PreviousImage = null;
+                CurrentImage = result.Image;
+                SlideDisplayed?.Invoke(this, new SlideTransitionEventArgs(shouldCrossFade: false, resetZoom));
+            }
+        }
+        else
+        {
+            PreviousImage = null;
+            CurrentImage = null;
+            _currentPixelWidth = 0;
+            _currentPixelHeight = 0;
+            LoadErrorMessage = result.ErrorMessage ?? "Unable to load image.";
+            SlideDisplayed?.Invoke(this, new SlideTransitionEventArgs(shouldCrossFade: false, resetZoom));
+        }
+    }
+
+    private void SyncItemsCollection(IReadOnlyList<ImageItem> desired, IReadOnlyDictionary<string, string> renamedPaths)
+    {
+        var existingByPath = new Dictionary<string, ThumbnailItemViewModel>(StringComparer.OrdinalIgnoreCase);
+        foreach (var vm in Items)
+        {
+            existingByPath[vm.FullPath] = vm;
+        }
+
+        // Map old paths to their existing VMs so renamed items keep their view instance cleanly.
+        foreach (var (oldPath, newPath) in renamedPaths)
+        {
+            if (existingByPath.Remove(oldPath, out var existingVm))
+            {
+                existingByPath[newPath] = existingVm;
+            }
+        }
+
+        var desiredSet = new HashSet<string>(desired.Select(d => d.FullPath), StringComparer.OrdinalIgnoreCase);
+
+        // Remove items no longer present.
+        for (int i = Items.Count - 1; i >= 0; i--)
+        {
+            var vm = Items[i];
+            if (!existingByPath.ContainsValue(vm) ||
+                (!desiredSet.Contains(vm.FullPath) && !renamedPaths.ContainsKey(vm.FullPath)))
+            {
+                vm.ReleaseThumbnail();
+                Items.RemoveAt(i);
+            }
+        }
+
+        // Reconcile order and update metadata in place.
+        for (int targetIndex = 0; targetIndex < desired.Count; targetIndex++)
+        {
+            var item = desired[targetIndex];
+            if (existingByPath.TryGetValue(item.FullPath, out var vm))
+            {
+                vm.UpdateItem(item);
+                int currentIdx = Items.IndexOf(vm);
+                if (currentIdx < 0)
+                {
+                    Items.Insert(targetIndex, vm);
+                }
+                else if (currentIdx != targetIndex)
+                {
+                    Items.Move(currentIdx, targetIndex);
+                }
+            }
+            else
+            {
+                var created = new ThumbnailItemViewModel(item, targetIndex, _thumbnailCache, _dispatch);
+                Items.Insert(targetIndex, created);
+                existingByPath[item.FullPath] = created;
+            }
+
+            Items[targetIndex].Index = targetIndex;
+        }
+    }
+
+    private void UpdateActiveFlags()
+    {
+        for (int i = 0; i < Items.Count; i++)
+        {
+            Items[i].IsActive = i == _currentIndex;
+        }
+    }
+
+    private int FindIndexByPath(string path)
+    {
+        for (int i = 0; i < Items.Count; i++)
+        {
+            if (string.Equals(Items[i].FullPath, path, StringComparison.OrdinalIgnoreCase))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private void NotifyCollectionStateChanged()
+    {
+        OnPropertyChanged(nameof(HasImages));
+        OnPropertyChanged(nameof(IsWaitingForImages));
+        OnPropertyChanged(nameof(CanNavigate));
+        OnPropertyChanged(nameof(CounterText));
+        OnPropertyChanged(nameof(CanGoPrevious));
+        OnPropertyChanged(nameof(CanGoNext));
+        PrevCommand.RaiseCanExecuteChanged();
+        NextCommand.RaiseCanExecuteChanged();
+        FirstCommand.RaiseCanExecuteChanged();
+        LastCommand.RaiseCanExecuteChanged();
+    }
+
+    private void ClearNewImageBanner()
+    {
+        _pendingNewCount = 0;
+        HasNewImageBanner = false;
+        NewImageBannerText = string.Empty;
+    }
+
+    private void ShowToast(string text)
+    {
+        int seq = ++_toastSequence;
+        ToastText = text;
+        HasToast = true;
+        ToastTriggered?.Invoke(this, text);
+
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(2200).ConfigureAwait(false);
+            _dispatch(() =>
+            {
+                if (!_disposed && _toastSequence == seq)
+                {
+                    HasToast = false;
+                }
+            });
+        });
+    }
+
+    private void SaveSettings() => _settingsService.Save(_settings);
+
+    private void CancelActiveLoad()
+    {
+        var cts = _activeLoadCts;
+        _activeLoadCts = null;
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+    }
+
+    private void CancelPendingNewLoad()
+    {
+        var cts = _pendingNewLoadCts;
+        _pendingNewLoadCts = null;
+        if (cts is not null)
+        {
+            try { cts.Cancel(); } catch (ObjectDisposedException) { }
+        }
+    }
+
+    private void CancelAllLoads()
+    {
+        CancelActiveLoad();
+        CancelPendingNewLoad();
+    }
+
+    private void ReleaseAllItemThumbnails()
+    {
+        foreach (var item in Items)
+        {
+            item.ReleaseThumbnail();
+        }
+    }
+
+    private static string FormatFileSize(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        double kb = bytes / 1024.0;
+        if (kb < 1024) return $"{kb:0.#} KB";
+        double mb = kb / 1024.0;
+        return $"{mb:0.#} MB";
+    }
+
+    private static void DefaultDispatch(Action action)
+    {
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            action();
+        }
+        else
+        {
+            dispatcher.BeginInvoke(action);
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _watcher.SnapshotUpdated -= OnWatcherSnapshotUpdated;
+        CancelAllLoads();
+        ReleaseAllItemThumbnails();
+        _watcher.Dispose();
+        _thumbnailCache.Dispose();
+    }
+}
