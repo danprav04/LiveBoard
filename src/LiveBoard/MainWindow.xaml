@@ -200,6 +200,12 @@
                        ToolTip="{Binding WatchedFolder}" />
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                <Button Style="{StaticResource PrimaryButton}"
+                        Command="{Binding OpenFolderBrowserCommand}"
+                        Content="Browse Folders"
+                        Padding="14,7"
+                        Margin="0,0,8,0"
+                        Focusable="False" />
                 <Button Style="{StaticResource SubtleButton}"
                         Click="OnOpenFolderClick"
                         Content="Change Folder"
@@ -454,11 +460,29 @@
                                Margin="6,0,6,0"
                                VerticalAlignment="Center" />
 
+                    <!-- Browse Lessons / Folders Directory (B) -->
+                    <Button Style="{StaticResource HudButton}"
+                            Command="{Binding OpenFolderBrowserCommand}"
+                            Margin="0,0,2,0"
+                            ToolTip="Browse folders / switch lesson (B)"
+                            Focusable="False">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="M3,3 H10 V10 H3 Z M14,3 H21 V10 H14 Z M3,14 H10 V21 H3 Z M14,14 H21 V21 H14 Z"
+                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.55"
+                                  StrokeLineJoin="Round"
+                                  Width="13.5" Height="13.5"
+                                  Stretch="Uniform"
+                                  Margin="0,0,5,0" />
+                            <TextBlock Text="Folders" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
                     <!-- Open Folder -->
                     <Button Style="{StaticResource HudButton}"
                             Click="OnOpenFolderClick"
                             Margin="0,0,2,0"
-                            ToolTip="Open folder (Ctrl+O / O)"
+                            ToolTip="Open folder dialog (Ctrl+O / O)"
                             Focusable="False">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Path Data="M2,6 A2,2 0 0 1 4,4 H9 L11,6.5 H20 A2,2 0 0 1 22,8.5 V18 A2,2 0 0 1 20,20 H4 A2,2 0 0 1 2,18 Z"
@@ -759,6 +783,325 @@
             </Border>
         </Grid>
 
+        <!-- Layer 5.5: Built-in in-app Folder / Lesson Directory Browser -->
+        <Grid x:Name="FolderBrowserOverlay"
+              Visibility="{Binding IsFolderBrowserOpen, Converter={StaticResource BoolToVisibility}}"
+              Background="{DynamicResource CanvasBackground}"
+              Panel.ZIndex="25">
+            <Grid Margin="28,22,28,20">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Header Row -->
+                <DockPanel Grid.Row="0" Margin="0,0,0,14">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource SubtleButton}"
+                                Command="{Binding WatchBrowserFolderCommand}"
+                                Content="Watch This Folder"
+                                Padding="11,6"
+                                Margin="0,0,6,0"
+                                ToolTip="Watch the currently shown directory directly"
+                                Focusable="False" />
+                        <Button Style="{StaticResource SubtleButton}"
+                                Click="OnBrowserChooseOtherFolderClick"
+                                Content="Choose Folder..."
+                                Padding="11,6"
+                                Margin="0,0,6,0"
+                                ToolTip="Browse a different root folder"
+                                Focusable="False" />
+                        <Button Style="{StaticResource HudButton}"
+                                Command="{Binding OpenSettingsCommand}"
+                                Width="32" Height="32" MinWidth="32" Padding="0"
+                                Margin="0,0,4,0"
+                                ToolTip="Settings (Ctrl+,)"
+                                Focusable="False">
+                            <Path Data="M12,9 A3,3 0 1 1 12,15 A3,3 0 1 1 12,9 Z M19.4,15 A1.65,1.65 0 0 0 19.73,16.82 L19.79,16.88 A2,2 0 1 1 16.96,19.71 L16.9,19.65 A1.65,1.65 0 0 0 15.08,19.32 A1.65,1.65 0 0 0 14,20.83 V21 A2,2 0 1 1 10,21 V20.91 A1.65,1.65 0 0 0 8.92,19.4 A1.65,1.65 0 0 0 7.1,19.73 L7.04,19.79 A2,2 0 1 1 4.21,16.96 L4.27,16.9 A1.65,1.65 0 0 0 4.6,15.08 A1.65,1.65 0 0 0 3.09,14 H3 A2,2 0 1 1 3,10 H3.09 A1.65,1.65 0 0 0 4.6,8.92 A1.65,1.65 0 0 0 4.27,7.1 L4.21,7.04 A2,2 0 1 1 7.04,4.21 L7.1,4.27 A1.65,1.65 0 0 0 8.92,4.6 H9 A1.65,1.65 0 0 0 10,3.09 V3 A2,2 0 1 1 14,3 V3.09 A1.65,1.65 0 0 0 15.08,4.6 A1.65,1.65 0 0 0 16.9,4.27 L16.96,4.21 A2,2 0 1 1 19.79,7.04 L19.73,7.1 A1.65,1.65 0 0 0 19.4,8.92 V9 A1.65,1.65 0 0 0 20.91,10 H21 A2,2 0 1 1 21,14 H20.91 A1.65,1.65 0 0 0 19.4,15 Z"
+                                  Stroke="{DynamicResource TextSecondary}"
+                                  StrokeThickness="1.5"
+                                  StrokeLineJoin="Round"
+                                  Width="14.5" Height="14.5"
+                                  Stretch="Uniform" />
+                        </Button>
+                        <Button Style="{StaticResource HudButton}"
+                                Command="{Binding CloseFolderBrowserCommand}"
+                                Visibility="{Binding HasFolder, Converter={StaticResource BoolToVisibility}}"
+                                Width="32" Height="32" MinWidth="32" Padding="0"
+                                ToolTip="Back to current board (Esc)"
+                                Focusable="False">
+                            <Path Data="M6,6 L18,18 M18,6 L6,18"
+                                  Stroke="{DynamicResource TextSecondary}"
+                                  StrokeThickness="1.75"
+                                  StrokeStartLineCap="Round"
+                                  Width="13" Height="13"
+                                  Stretch="Uniform" />
+                        </Button>
+                    </StackPanel>
+
+                    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Style="{StaticResource HudButton}"
+                                    Command="{Binding BrowserGoUpCommand}"
+                                    Width="28" Height="28" MinWidth="28" Padding="0"
+                                    Margin="0,0,8,0"
+                                    ToolTip="Up to parent folder"
+                                    Focusable="False">
+                                <Path Data="M12,19 V5 M5,12 L12,5 L19,12"
+                                      Stroke="{DynamicResource TextPrimary}"
+                                      StrokeThickness="1.75"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round"
+                                      Width="14" Height="14"
+                                      Stretch="Uniform" />
+                            </Button>
+                            <TextBlock Text="{Binding BrowserFolderName}"
+                                       FontFamily="{StaticResource UiFont}"
+                                       FontSize="20"
+                                       FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimary}"
+                                       TextTrimming="CharacterEllipsis"
+                                       VerticalAlignment="Center" />
+                            <Button Style="{StaticResource SubtleButton}"
+                                    Command="{Binding BrowserGoToDefaultCommand}"
+                                    Visibility="{Binding CanBrowserJumpToDefault, Converter={StaticResource BoolToVisibility}}"
+                                    Content="Default"
+                                    Padding="8,2"
+                                    FontSize="11"
+                                    Margin="10,0,0,0"
+                                    VerticalAlignment="Center"
+                                    ToolTip="Jump back to your default folder"
+                                    Focusable="False" />
+                            <Button Style="{StaticResource SubtleButton}"
+                                    Click="OnBrowserSetAsDefaultClick"
+                                    Visibility="{Binding CanSetBrowserAsDefault, Converter={StaticResource BoolToVisibility}}"
+                                    Content="Set as Default"
+                                    Padding="8,2"
+                                    FontSize="11"
+                                    Margin="6,0,0,0"
+                                    VerticalAlignment="Center"
+                                    ToolTip="Make this directory your startup default folder"
+                                    Focusable="False" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding BrowserFolder}"
+                                   FontFamily="{StaticResource MonoFont}"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource TextMuted}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="36,2,0,0"
+                                   ToolTip="{Binding BrowserFolder}" />
+                    </StackPanel>
+                </DockPanel>
+
+                <!-- Search & Sort Toolbar -->
+                <DockPanel Grid.Row="1" Margin="0,0,0,16">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource SubtleButton}"
+                                Command="{Binding BrowserToggleSortCommand}"
+                                Padding="11,6"
+                                Margin="0,0,6,0"
+                                ToolTip="Toggle sort order (Recent / Name)"
+                                Focusable="False">
+                            <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="Sort: " Foreground="{DynamicResource TextMuted}" />
+                                <TextBlock Text="{Binding BrowserSortLabel}" Foreground="{DynamicResource TextPrimary}" />
+                            </StackPanel>
+                        </Button>
+                        <Button Style="{StaticResource SubtleButton}"
+                                Command="{Binding BrowserRefreshCommand}"
+                                Padding="10,6"
+                                ToolTip="Refresh folders"
+                                Focusable="False">
+                            <Path Data="M20,11 A8,8 0 1 0 17.8,17 M20,4 V11 H13"
+                                  Stroke="{DynamicResource TextPrimary}"
+                                  StrokeThickness="1.65"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round"
+                                  Width="13.5" Height="13.5"
+                                  Stretch="Uniform" />
+                        </Button>
+                    </StackPanel>
+
+                    <Border Background="{DynamicResource SurfaceSubtle}"
+                            BorderBrush="{DynamicResource BorderHairline}"
+                            BorderThickness="1"
+                            CornerRadius="9"
+                            MaxWidth="360"
+                            HorizontalAlignment="Left"
+                            Padding="10,0">
+                        <Grid Height="32" Width="280">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Path Grid.Column="0"
+                                  Data="M11,4 A7,7 0 1 1 11,18 A7,7 0 1 1 11,4 Z M16.5,16.5 L21,21"
+                                  Stroke="{DynamicResource TextMuted}"
+                                  StrokeThickness="1.7"
+                                  StrokeStartLineCap="Round"
+                                  Width="13.5" Height="13.5"
+                                  Stretch="Uniform"
+                                  Margin="0,0,8,0"
+                                  VerticalAlignment="Center" />
+                            <TextBox x:Name="BrowserSearchBox"
+                                     Grid.Column="1"
+                                     Text="{Binding BrowserSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     Foreground="{DynamicResource TextPrimary}"
+                                     CaretBrush="{DynamicResource AccentBrush}"
+                                     FontFamily="{StaticResource UiFont}"
+                                     FontSize="13"
+                                     VerticalContentAlignment="Center"
+                                     Padding="0" />
+                            <TextBlock Grid.Column="1"
+                                       Text="Filter folders..."
+                                       FontFamily="{StaticResource UiFont}"
+                                       FontSize="13"
+                                       Foreground="{DynamicResource TextMuted}"
+                                       VerticalAlignment="Center"
+                                       IsHitTestVisible="False"
+                                       Visibility="{Binding BrowserSearchText, Converter={StaticResource InvertNullToVisibility}}" />
+                        </Grid>
+                    </Border>
+                </DockPanel>
+
+                <!-- Responsive Lesson Folder Card Grid -->
+                <Grid Grid.Row="2">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled"
+                                  Padding="0,0,6,0">
+                        <ScrollViewer.Resources>
+                            <Style TargetType="ScrollBar" BasedOn="{StaticResource SlimVerticalScrollBar}" />
+                        </ScrollViewer.Resources>
+
+                        <ItemsControl ItemsSource="{Binding BrowserFolders}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate DataType="{x:Type vm:FolderBrowserItemViewModel}">
+                                    <Button Style="{StaticResource FolderCardButton}"
+                                            Width="228"
+                                            Height="196"
+                                            Margin="0,0,14,14"
+                                            Click="OnBrowserFolderCardClick"
+                                            ToolTip="{Binding TooltipText}"
+                                            Loaded="OnBrowserPreviewLoaded"
+                                            Unloaded="OnBrowserPreviewUnloaded"
+                                            DataContextChanged="OnBrowserPreviewDataContextChanged"
+                                            Focusable="False">
+                                        <Grid>
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="132" />
+                                                <RowDefinition Height="*" />
+                                            </Grid.RowDefinitions>
+
+                                            <!-- Live Preview Thumbnail Area -->
+                                            <Grid Grid.Row="0" Background="{DynamicResource SurfaceThumbIdle}" ClipToBounds="True">
+                                                <!-- Folder icon placeholder when empty / loading -->
+                                                <Path Data="M2,6 A2,2 0 0 1 4,4 H9 L11,6.5 H20 A2,2 0 0 1 22,8.5 V18 A2,2 0 0 1 20,20 H4 A2,2 0 0 1 2,18 Z"
+                                                      Stroke="{DynamicResource TextMuted}"
+                                                      StrokeThickness="1.35"
+                                                      StrokeLineJoin="Round"
+                                                      Width="34" Height="34"
+                                                      Stretch="Uniform"
+                                                      Opacity="0.55"
+                                                      HorizontalAlignment="Center"
+                                                      VerticalAlignment="Center"
+                                                      Visibility="{Binding PreviewThumbnail, Converter={StaticResource InvertNullToVisibility}}" />
+
+                                                <Image Source="{Binding PreviewThumbnail}"
+                                                       Stretch="UniformToFill"
+                                                       RenderOptions.BitmapScalingMode="HighQuality" />
+
+                                                <!-- Board count badge -->
+                                                <Border Background="{DynamicResource BadgeOnImageBg}"
+                                                        CornerRadius="6"
+                                                        Padding="7,2"
+                                                        HorizontalAlignment="Right"
+                                                        VerticalAlignment="Bottom"
+                                                        Margin="8">
+                                                    <TextBlock Text="{Binding BadgeText}"
+                                                               FontFamily="{StaticResource MonoFont}"
+                                                               FontSize="10.5"
+                                                               Foreground="#F4F4F5" />
+                                                </Border>
+
+                                                <!-- Currently Watching pill -->
+                                                <Border Background="{DynamicResource AccentBrush}"
+                                                        CornerRadius="6"
+                                                        Padding="7,2"
+                                                        HorizontalAlignment="Left"
+                                                        VerticalAlignment="Top"
+                                                        Margin="8"
+                                                        Visibility="{Binding IsCurrent, Converter={StaticResource BoolToVisibility}}">
+                                                    <TextBlock Text="Watching"
+                                                               FontFamily="{StaticResource UiFont}"
+                                                               FontSize="10"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="#FFFFFF" />
+                                                </Border>
+                                            </Grid>
+
+                                            <!-- Folder Name & Updated Time -->
+                                            <StackPanel Grid.Row="1" Margin="12,10,12,8" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}"
+                                                           FontFamily="{StaticResource UiFont}"
+                                                           FontSize="13.5"
+                                                           FontWeight="Medium"
+                                                           Foreground="{DynamicResource TextPrimary}"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding LastActivityLabel}"
+                                                           FontFamily="{StaticResource UiFont}"
+                                                           FontSize="11.5"
+                                                           Foreground="{DynamicResource TextMuted}"
+                                                           Margin="0,2,0,0" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <!-- Empty / Filtered State -->
+                    <StackPanel Visibility="{Binding ShowBrowserEmptyState, Converter={StaticResource BoolToVisibility}}"
+                                HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Margin="0,0,0,30">
+                        <TextBlock Text="{Binding BrowserEmptyMessage}"
+                                   FontFamily="{StaticResource UiFont}"
+                                   FontSize="15"
+                                   FontWeight="Medium"
+                                   Foreground="{DynamicResource TextSecondary}"
+                                   HorizontalAlignment="Center"
+                                   Margin="0,0,0,12" />
+                        <Button Style="{StaticResource SubtleButton}"
+                                Command="{Binding WatchBrowserFolderCommand}"
+                                Content="Watch This Folder Directly"
+                                HorizontalAlignment="Center"
+                                Focusable="False" />
+                    </StackPanel>
+
+                    <!-- Loading indicator -->
+                    <TextBlock Text="Scanning folders..."
+                               FontFamily="{StaticResource UiFont}"
+                               FontSize="13.5"
+                               Foreground="{DynamicResource TextMuted}"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               Visibility="{Binding IsBrowserLoading, Converter={StaticResource BoolToVisibility}}" />
+                </Grid>
+            </Grid>
+        </Grid>
+
         <!-- Layer 6: Settings modal overlay -->
         <Grid x:Name="SettingsOverlay"
               Visibility="{Binding IsSettingsOpen, Converter={StaticResource BoolToVisibility}}"
@@ -874,12 +1217,12 @@
                                       VerticalAlignment="Center"
                                       Focusable="False" />
                         <StackPanel Margin="0,0,12,0">
-                            <TextBlock Text="Open folder picker on launch"
+                            <TextBlock Text="Show folder browser on launch"
                                        FontFamily="{StaticResource UiFont}"
                                        FontSize="13"
                                        FontWeight="Medium"
                                        Foreground="{DynamicResource TextPrimary}" />
-                            <TextBlock Text="Shows the folder picker immediately, starting in your default folder"
+                            <TextBlock Text="Opens the in-app directory of your default folder right when entering LiveBoard"
                                        FontFamily="{StaticResource UiFont}"
                                        FontSize="11.5"
                                        Foreground="{DynamicResource TextMuted}"

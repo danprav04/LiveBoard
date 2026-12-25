@@ -328,50 +328,115 @@ public sealed class LiveBoardTests : IDisposable
     }
 
     [Fact]
-    public void MainViewModel_DefaultFolderAndStartupPickerBehavior()
+    public async Task MainViewModel_DefaultFolderOpensInAppDirectoryAndSwitchesLessons()
     {
-        string defaultDir = Path.Combine(_tempRoot, "default_boards");
-        string lastDir = Path.Combine(_tempRoot, "last_boards");
-        Directory.CreateDirectory(defaultDir);
-        Directory.CreateDirectory(lastDir);
+        string globalRoot = Path.Combine(_tempRoot, "whiteboards");
+        string lesson1 = Path.Combine(globalRoot, "Lesson 1");
+        string lesson2 = Path.Combine(globalRoot, "Lesson 2");
+        string lessonEmpty = Path.Combine(globalRoot, "Lesson 3 - New");
+        Directory.CreateDirectory(lesson1);
+        Directory.CreateDirectory(lesson2);
+        Directory.CreateDirectory(lessonEmpty);
+
+        WritePng(Path.Combine(lesson1, "01.png"), 10, 10, Colors.SteelBlue);
+        await Task.Delay(30);
+        WritePng(Path.Combine(lesson2, "01.png"), 14, 14, Colors.SeaGreen);
+        WritePng(Path.Combine(lesson2, "02.png"), 14, 14, Colors.DarkOrange);
 
         string settingsPath = Path.Combine(_tempRoot, "startup_settings.json");
         var settingsService = new SettingsService(settingsPath);
         var initial = new AppSettings
         {
-            DefaultFolder = defaultDir,
-            LastWatchedFolder = lastDir,
+            DefaultFolder = globalRoot,
+            LastWatchedFolder = lesson1, // simulate having watched a specific lesson last time
             OpenPickerOnLaunch = true
         };
 
+        using var watcher = new FolderWatcherService(TimeSpan.FromMilliseconds(250));
         using var vm = new MainViewModel(
+            watcher: watcher,
             settingsService: settingsService,
             initialSettings: initial,
             dispatch: action => action());
 
-        // Default startup opens folder picker seeded at DefaultFolder.
-        bool shouldOpenPicker = vm.InitializeFromStartup(commandLinePath: null);
-        Assert.True(shouldOpenPicker);
-        Assert.Equal(defaultDir, vm.GetPickerInitialDirectory());
+        // On launch, shows the global DefaultFolder directory — NOT last night's specific lesson!
+        vm.InitializeFromStartup(commandLinePath: null);
+        await WaitUntilAsync(() => vm.IsFolderBrowserOpen && vm.BrowserFolders.Count == 3);
+        Assert.Equal(globalRoot, vm.BrowserFolder);
         Assert.Null(vm.WatchedFolder);
 
-        // Passing a CLI path bypasses the startup picker and opens directly.
-        Assert.False(vm.InitializeFromStartup(lastDir));
-        Assert.Equal(lastDir, vm.WatchedFolder);
+        // Search filter narrows displayed lessons immediately.
+        vm.BrowserSearchText = "Lesson 2";
+        Assert.Single(vm.BrowserFolders);
+        Assert.Equal("Lesson 2", vm.BrowserFolders[0].Name);
+        Assert.Equal("2 boards", vm.BrowserFolders[0].BadgeText);
 
-        // Turning OpenPickerOnLaunch off opens DefaultFolder directly on next startup.
+        // Selecting Lesson 2 opens and watches it immediately.
+        vm.SelectBrowserFolder(vm.BrowserFolders[0]);
+        await WaitUntilAsync(() => !vm.IsFolderBrowserOpen && vm.WatchedFolder == lesson2 && vm.Items.Count == 2);
+        Assert.Equal("1 / 2", vm.CounterText);
+
+        // Clicking Browse Folders (B) while watching Lesson 2 returns to the parent global directory!
+        vm.OpenFolderBrowserSmart();
+        await WaitUntilAsync(() => vm.IsFolderBrowserOpen && vm.BrowserFolders.Count == 3);
+        Assert.Equal(globalRoot, vm.BrowserFolder);
+        Assert.True(vm.BrowserFolders.Single(f => f.Name == "Lesson 2").IsCurrent);
+
+        // CLI path bypasses the browser and opens directly.
+        vm.InitializeFromStartup(commandLinePath: lesson1);
+        Assert.False(vm.IsFolderBrowserOpen);
+        Assert.Equal(lesson1, vm.WatchedFolder);
+
+        // Opening the global root directly (with no direct images, only subfolders) auto-shows the browser.
+        vm.OpenFolder(globalRoot);
+        await WaitUntilAsync(() => vm.IsFolderBrowserOpen && vm.BrowserFolder == globalRoot);
+
+        // Turning OpenPickerOnLaunch off opens DefaultFolder directly without redirecting only when watching subfolders.
         vm.OpenPickerOnLaunch = false;
+        vm.WatchSubfolders = true;
         using var vmDirect = new MainViewModel(
             settingsService: settingsService,
             dispatch: action => action());
-        Assert.False(vmDirect.InitializeFromStartup(commandLinePath: null));
-        Assert.Equal(defaultDir, vmDirect.WatchedFolder);
+        vmDirect.InitializeFromStartup(commandLinePath: null);
+        Assert.False(vmDirect.IsFolderBrowserOpen);
+        Assert.Equal(globalRoot, vmDirect.WatchedFolder);
+    }
 
-        // Clearing DefaultFolder falls back to LastWatchedFolder for picker initial dir.
-        vmDirect.ClearDefaultFolderCommand.Execute(null);
-        Assert.False(vmDirect.HasDefaultFolder);
-        Assert.Equal(defaultDir, vmDirect.GetPickerInitialDirectory()); // currently watched folder takes precedence
-        Assert.Null(settingsService.Load().DefaultFolder);
+    [Fact]
+    public void FolderBrowserService_SortsFiltersAndCountsNestedFolders()
+    {
+        string root = Path.Combine(_tempRoot, "lessons");
+        string l2 = Path.Combine(root, "Lesson 2");
+        string l10 = Path.Combine(root, "Lesson 10");
+        string nestedGroup = Path.Combine(root, "Archive");
+        string nestedSub = Path.Combine(nestedGroup, "Old 1");
+        string hiddenDot = Path.Combine(root, ".internal");
+        Directory.CreateDirectory(l2);
+        Directory.CreateDirectory(l10);
+        Directory.CreateDirectory(nestedSub);
+        Directory.CreateDirectory(hiddenDot);
+
+        string p1 = WritePng(Path.Combine(l2, "board1.png"), 8, 8, Colors.Blue);
+        string p2 = WritePng(Path.Combine(l10, "board1.png"), 8, 8, Colors.Red);
+        string p3 = WritePng(Path.Combine(nestedSub, "old.png"), 8, 8, Colors.Gray);
+        WritePng(Path.Combine(hiddenDot, "skip.png"), 8, 8, Colors.Black);
+
+        var tBase = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc);
+        File.SetLastWriteTimeUtc(p1, tBase.AddMinutes(5));
+        File.SetLastWriteTimeUtc(p2, tBase.AddMinutes(20));
+        File.SetLastWriteTimeUtc(p3, tBase.AddMinutes(1));
+
+        var service = new FolderBrowserService();
+        var byName = service.ListSubfolders(root, FolderSortMode.Name);
+        Assert.Equal(new[] { "Archive", "Lesson 2", "Lesson 10" }, byName.Select(e => e.Name));
+        Assert.True(byName[0].IsNavigationOnly);
+        Assert.Equal("1 folder • 1 board", byName[0].BadgeText);
+        Assert.Equal("1 board", byName[1].BadgeText);
+        Assert.NotNull(byName[0].PreviewImage);
+
+        var byRecent = service.ListSubfolders(root, FolderSortMode.Recent);
+        Assert.Equal("Lesson 10", byRecent[0].Name);
+        Assert.Equal("Lesson 2", byRecent[1].Name);
     }
 
     [Fact]

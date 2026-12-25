@@ -16,7 +16,8 @@ Designed to publish as a portable single-file `.exe` with zero external webviews
 - **Smooth zoom & pan**: Fit-to-window by default (`BitmapScalingMode.HighQuality`), cursor-centered mouse wheel zoom (`1×–12×`), click-and-drag pan, double-click or `0` to reset, auto-reset on slide change.
 - **Auto-hiding floating HUD & filmstrip**: Hides all chrome after ~1.5s of idle time. Move the mouse to reveal a sleek translucent pill bar and edge Prev/Next arrows. Toggle a virtualized, async-loaded bottom thumbnail strip with `T`.
 - **Dark & light whiteboard themes**: Matte dark canvas (`#0E0F12`) with dark Windows title bar (`DwmSetWindowAttribute`), or clean light whiteboard (`#F8F9FA`) via `L`.
-- **Settings & default folder**: Open Settings via the gear icon (`Ctrl+,`) to configure a **Default Folder** and toggle **Open folder picker on launch** (enabled by default, so entering LiveBoard immediately opens the folder picker seeded at your default folder).
+- **In-app lesson / folder browser (`B`)**: Point **Default Folder** at a global directory (e.g. `Gemini Whiteboards`) and LiveBoard opens right into a live, searchable card grid of all lesson subfolders—complete with preview thumbnails, board counts, timestamps, and **Recent / Name** sorting. Switch lessons in one click without ever opening a Windows dialog or getting stuck on an empty parent folder.
+- **Settings & default folder**: Open Settings via the gear icon (`Ctrl+,`) to configure a **Default Folder** and toggle **Show folder browser on launch** (enabled by default).
 - **Persistent settings**: Saves default folder, startup picker preference, last watched folder, sort mode, theme, Always-on-Top state, Watch Subfolders toggle, and validated window bounds in `%LocalAppData%\LiveBoard\settings.json`.
 
 ## Keyboard & Mouse Shortcuts
@@ -32,8 +33,9 @@ Designed to publish as a portable single-file `.exe` with zero external webviews
 | `P` | Toggle Always on Top |
 | `T` | Toggle bottom filmstrip |
 | `F` / `F11` (`Esc` to exit) | Toggle fullscreen |
-| `O` / `Ctrl+O` | Open folder |
-| `Ctrl+,` | Open Settings (default folder & startup picker) |
+| `B` | Browse folders / switch lesson (in-app directory) |
+| `O` / `Ctrl+O` | Open folder dialog |
+| `Ctrl+,` | Open Settings (default folder & startup browser) |
 | Mouse wheel / `+` / `-` | Zoom toward cursor (or horizontal scroll over filmstrip) |
 | Click & drag (when zoomed) | Pan image |
 | Double-click / `0` | Reset zoom |

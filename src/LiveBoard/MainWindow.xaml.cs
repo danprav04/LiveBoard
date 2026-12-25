@@ -23,7 +23,9 @@ public partial class MainWindow : Window
 
     private readonly MainViewModel _viewModel;
     private readonly DispatcherTimer _idleTimer;
+    private readonly DispatcherTimer _browserRefreshTimer;
     private readonly Dictionary<FrameworkElement, ThumbnailItemViewModel> _realizedThumbnails = new();
+    private readonly Dictionary<FrameworkElement, FolderBrowserItemViewModel> _realizedBrowserPreviews = new();
 
     private Point _lastPointerPos = new(-100, -100);
     private bool _isPointerOverChrome;
@@ -41,8 +43,6 @@ public partial class MainWindow : Window
     private ResizeMode _restoreResizeMode = ResizeMode.CanResize;
     private Rect _restoreBounds;
     private bool _isFullscreenApplied;
-    private bool _promptPickerOnStartup;
-    private bool _startupPickerShown;
 
     public MainWindow(MainViewModel viewModel, AppSettings initialSettings)
     {
@@ -55,37 +55,17 @@ public partial class MainWindow : Window
         _idleTimer = new DispatcherTimer { Interval = HudIdleDelay };
         _idleTimer.Tick += OnIdleTimerTick;
 
+        _browserRefreshTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        _browserRefreshTimer.Tick += (_, _) => _viewModel.RefreshBrowserSilentlyIfOpen();
+
         SourceInitialized += (_, _) => NativeMethods.SetWindowDarkTitleBar(this, _viewModel.IsDarkTheme);
         Loaded += (_, _) => RevealHudTemporarily();
-        ContentRendered += OnContentRendered;
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.SlideDisplayed += OnSlideDisplayed;
         _viewModel.ThemeChanged += OnThemeChanged;
         _viewModel.ZoomResetRequested += (_, _) => ResetZoom();
         _viewModel.ActiveSlideChanged += OnActiveSlideChanged;
-    }
-
-    public void QueueStartupFolderPicker()
-    {
-        _promptPickerOnStartup = true;
-    }
-
-    private void OnContentRendered(object? sender, EventArgs e)
-    {
-        if (!_promptPickerOnStartup || _startupPickerShown)
-        {
-            return;
-        }
-
-        _startupPickerShown = true;
-        Dispatcher.BeginInvoke(() =>
-        {
-            if (IsLoaded && _viewModel.ShowWelcomeState)
-            {
-                OpenFolderDialog();
-            }
-        }, DispatcherPriority.ApplicationIdle);
     }
 
     private void ApplyInitialWindowBounds(AppSettings settings)
@@ -139,9 +119,27 @@ public partial class MainWindow : Window
                 _idleTimer.Stop();
                 Cursor = Cursors.Arrow;
             }
-            else if (_viewModel.HasFolder)
+            else if (_viewModel.HasFolder && !_viewModel.IsFolderBrowserOpen)
             {
                 RevealHudTemporarily();
+            }
+        }
+        else if (e.PropertyName == nameof(MainViewModel.IsFolderBrowserOpen))
+        {
+            if (_viewModel.IsFolderBrowserOpen)
+            {
+                _idleTimer.Stop();
+                SetHudVisible(false);
+                Cursor = Cursors.Arrow;
+                _browserRefreshTimer.Start();
+            }
+            else
+            {
+                _browserRefreshTimer.Stop();
+                if (_viewModel.HasFolder)
+                {
+                    RevealHudTemporarily();
+                }
             }
         }
     }
@@ -307,7 +305,7 @@ public partial class MainWindow : Window
 
     private void RevealHudTemporarily()
     {
-        if (!_viewModel.HasFolder)
+        if (!_viewModel.HasFolder || _viewModel.IsFolderBrowserOpen)
         {
             SetHudVisible(false);
             return;
@@ -441,6 +439,32 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (_viewModel.IsFolderBrowserOpen)
+        {
+            if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                OpenFolderDialog();
+                e.Handled = true;
+                return;
+            }
+
+            if (e.Key == Key.Escape)
+            {
+                if (!string.IsNullOrEmpty(_viewModel.BrowserSearchText))
+                {
+                    _viewModel.BrowserSearchText = string.Empty;
+                    e.Handled = true;
+                }
+                else if (_viewModel.HasFolder)
+                {
+                    _viewModel.IsFolderBrowserOpen = false;
+                    e.Handled = true;
+                }
+            }
+
+            return;
+        }
+
         // Ctrl+O or bare O opens folder dialog.
         if (e.Key == Key.O && (Keyboard.Modifiers == ModifierKeys.Control || Keyboard.Modifiers == ModifierKeys.None))
         {
@@ -495,6 +519,11 @@ public partial class MainWindow : Window
 
             case Key.T:
                 _viewModel.IsFilmstripVisible = !_viewModel.IsFilmstripVisible;
+                e.Handled = true;
+                break;
+
+            case Key.B:
+                _viewModel.OpenFolderBrowserSmart();
                 e.Handled = true;
                 break;
 
@@ -885,9 +914,87 @@ public partial class MainWindow : Window
 
     #endregion
 
+    private void OnBrowserChooseOtherFolderClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new OpenFolderDialog
+        {
+            Title = "Choose a folder to browse in LiveBoard",
+            Multiselect = false
+        };
+
+        string? initialDir = _viewModel.BrowserFolder ?? _viewModel.GetPickerInitialDirectory();
+        if (!string.IsNullOrWhiteSpace(initialDir) && Directory.Exists(initialDir))
+        {
+            dialog.InitialDirectory = initialDir;
+        }
+
+        if (dialog.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+        {
+            _viewModel.BrowseFolder(dialog.FolderName);
+        }
+    }
+
+    private void OnBrowserSetAsDefaultClick(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(_viewModel.BrowserFolder))
+        {
+            _viewModel.DefaultFolder = _viewModel.BrowserFolder;
+        }
+    }
+
+    private void OnBrowserFolderCardClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement el && el.DataContext is FolderBrowserItemViewModel item)
+        {
+            _viewModel.SelectBrowserFolder(item);
+        }
+    }
+
+    private void OnBrowserPreviewLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement el && el.DataContext is FolderBrowserItemViewModel vm)
+        {
+            BindBrowserPreview(el, vm);
+        }
+    }
+
+    private void OnBrowserPreviewUnloaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement el && _realizedBrowserPreviews.Remove(el, out var prev))
+        {
+            prev.ReleasePreview();
+        }
+    }
+
+    private void OnBrowserPreviewDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is not FrameworkElement el) return;
+        if (_realizedBrowserPreviews.Remove(el, out var prev))
+        {
+            prev.ReleasePreview();
+        }
+
+        if (e.NewValue is FolderBrowserItemViewModel next && el.IsLoaded)
+        {
+            BindBrowserPreview(el, next);
+        }
+    }
+
+    private void BindBrowserPreview(FrameworkElement el, FolderBrowserItemViewModel vm)
+    {
+        if (_realizedBrowserPreviews.TryGetValue(el, out var existing) && !ReferenceEquals(existing, vm))
+        {
+            existing.ReleasePreview();
+        }
+
+        _realizedBrowserPreviews[el] = vm;
+        vm.RequestPreviewLoad();
+    }
+
     private void OnWindowClosing(object? sender, CancelEventArgs e)
     {
         _idleTimer.Stop();
+        _browserRefreshTimer.Stop();
 
         if (_isFullscreenApplied)
         {
