@@ -592,6 +592,160 @@ public sealed class LiveBoardTests : IDisposable
         Assert.Equal("1 / 1", vm.CounterText);
     }
 
+    [Fact]
+    public void ImageZoomState_CaptureAndComputeTranslate_RoundTripsAndClampsAcrossResize()
+    {
+        Assert.Null(ImageZoomState.Capture(1.0, 0, 0, 1000, 600));
+        Assert.Null(ImageZoomState.Capture(1.02, 0, 0, 1000, 600));
+        Assert.Null(ImageZoomState.Capture(2.0, -100, -50, 0, 600));
+        Assert.Null(ImageZoomState.Capture(2.0, -100, -50, 1000, 0));
+
+        // Left edge at 2x zoom on 1000x600 viewport.
+        var leftEdge = ImageZoomState.Capture(2.0, 0.0, 0.0, 1000.0, 600.0);
+        Assert.NotNull(leftEdge);
+        Assert.Equal(0.25, leftEdge!.Value.CenterX, precision: 6);
+        Assert.Equal(0.25, leftEdge.Value.CenterY, precision: 6);
+        var (lx, ly) = leftEdge.Value.ComputeTranslate(1000.0, 600.0);
+        Assert.Equal(0.0, lx, precision: 6);
+        Assert.Equal(0.0, ly, precision: 6);
+
+        // Right/bottom edge at 2x zoom.
+        var bottomRight = ImageZoomState.Capture(2.0, -1000.0, -600.0, 1000.0, 600.0);
+        Assert.NotNull(bottomRight);
+        Assert.Equal(0.75, bottomRight!.Value.CenterX, precision: 6);
+        Assert.Equal(0.75, bottomRight.Value.CenterY, precision: 6);
+        var (rx, ry) = bottomRight.Value.ComputeTranslate(1000.0, 600.0);
+        Assert.Equal(-1000.0, rx, precision: 6);
+        Assert.Equal(-600.0, ry, precision: 6);
+
+        // Arbitrary focal point scales proportionally when viewport resizes.
+        var arbitrary = ImageZoomState.Capture(2.5, -420.0, -310.0, 1000.0, 600.0);
+        Assert.NotNull(arbitrary);
+        var (ax, ay) = arbitrary!.Value.ComputeTranslate(1000.0, 600.0);
+        Assert.Equal(-420.0, ax, precision: 6);
+        Assert.Equal(-310.0, ay, precision: 6);
+        var (scaledX, scaledY) = arbitrary.Value.ComputeTranslate(2000.0, 1200.0);
+        Assert.Equal(-840.0, scaledX, precision: 6);
+        Assert.Equal(-620.0, scaledY, precision: 6);
+
+        // Out-of-bounds focal point clamps cleanly inside viewport.
+        var clamped = new ImageZoomState(2.0, 1.0, 0.0);
+        var (cx, cy) = clamped.ComputeTranslate(800.0, 600.0);
+        Assert.Equal(-800.0, cx, precision: 6);
+        Assert.Equal(0.0, cy, precision: 6);
+
+        Assert.Equal((0.0, 0.0), new ImageZoomState(1.0, 0.2, 0.8).ComputeTranslate(800.0, 600.0));
+        Assert.Equal((0.0, 0.0), new ImageZoomState(2.0, 0.5, 0.5).ComputeTranslate(0.0, 600.0));
+    }
+
+    [Fact]
+    public async Task MainViewModel_RemembersZoomStatePerImageAcrossNavigationRenameDeleteAndFolderChange()
+    {
+        string boardDir = Path.Combine(_tempRoot, "zoom_board");
+        string otherDir = Path.Combine(_tempRoot, "zoom_other");
+        Directory.CreateDirectory(boardDir);
+        Directory.CreateDirectory(otherDir);
+
+        string img1 = WritePng(Path.Combine(boardDir, "1.png"), 12, 12, Colors.Navy);
+        string img2 = WritePng(Path.Combine(boardDir, "2.png"), 12, 12, Colors.ForestGreen);
+        string img3 = WritePng(Path.Combine(boardDir, "3.png"), 12, 12, Colors.Coral);
+        WritePng(Path.Combine(otherDir, "other.png"), 12, 12, Colors.SlateGray);
+
+        var transitions = new List<SlideTransitionEventArgs>();
+        string settingsPath = Path.Combine(_tempRoot, "zoom_settings.json");
+        using var watcher = new FolderWatcherService(TimeSpan.FromMilliseconds(250));
+        using var vm = new MainViewModel(
+            watcher: watcher,
+            settingsService: new SettingsService(settingsPath),
+            dispatch: action => action());
+        vm.SlideDisplayed += (_, e) => transitions.Add(e);
+
+        vm.OpenFolder(boardDir);
+        await WaitUntilAsync(() => transitions.Count == 1 && vm.CurrentFileName == "1.png");
+        Assert.Equal(img1, transitions[^1].ImagePath);
+        Assert.Null(transitions[^1].RestoreZoomState);
+
+        // Save zoom on 1.png (also verifies clamping to [0, 1]).
+        vm.SaveZoomState(img1, new ImageZoomState(2.5, 0.75, 0.25));
+        vm.SaveZoomState(img3, new ImageZoomState(3.0, 1.5, -0.5));
+        Assert.Equal(new ImageZoomState(3.0, 1.0, 0.0), vm.GetSavedZoomState(img3));
+        vm.SaveZoomState(img3, new ImageZoomState(1.0, 0.5, 0.5));
+        Assert.Null(vm.GetSavedZoomState(img3));
+
+        // Switch to 2.png (never zoomed) -> restores null, keeps 1.png zoom intact.
+        vm.GoNext();
+        await WaitUntilAsync(() => transitions.Count == 2 && vm.CurrentFileName == "2.png");
+        Assert.True(transitions[^1].ResetZoom);
+        Assert.Null(transitions[^1].RestoreZoomState);
+        Assert.Equal(new ImageZoomState(2.5, 0.75, 0.25), vm.GetSavedZoomState(img1));
+
+        // Zoom in on 2.png, switch to 3.png, return to 2.png, then jump to 1.png.
+        var zoom2 = new ImageZoomState(1.8, 0.3, 0.8);
+        vm.SaveZoomState(img2, zoom2);
+
+        vm.GoNext();
+        await WaitUntilAsync(() => transitions.Count == 3 && vm.CurrentFileName == "3.png");
+        Assert.Null(transitions[^1].RestoreZoomState);
+
+        vm.GoPrevious();
+        await WaitUntilAsync(() => transitions.Count == 4 && vm.CurrentFileName == "2.png");
+        Assert.True(transitions[^1].ResetZoom);
+        Assert.Equal(zoom2, transitions[^1].RestoreZoomState);
+
+        vm.GoFirst();
+        await WaitUntilAsync(() => transitions.Count == 5 && vm.CurrentFileName == "1.png");
+        Assert.True(transitions[^1].ResetZoom);
+        Assert.Equal(new ImageZoomState(2.5, 0.75, 0.25), transitions[^1].RestoreZoomState);
+
+        // Explicit zoom reset clears only the active image's saved zoom.
+        vm.ResetZoomCommand.Execute(null);
+        Assert.Null(vm.GetSavedZoomState(img1));
+        Assert.Equal(zoom2, vm.GetSavedZoomState(img2));
+
+        // Navigate back to 2.png and rename it -> zoom migrates to new path.
+        vm.GoNext();
+        await WaitUntilAsync(() => transitions.Count == 6 && vm.CurrentFileName == "2.png");
+        Assert.Equal(zoom2, transitions[^1].RestoreZoomState);
+
+        string img2Renamed = Path.Combine(boardDir, "2_renamed.png");
+        File.Move(img2, img2Renamed);
+        await WaitUntilAsync(() => vm.CurrentFileName == "2_renamed.png");
+        Assert.Null(vm.GetSavedZoomState(img2));
+        Assert.Equal(zoom2, vm.GetSavedZoomState(img2Renamed));
+
+        // Modifying 2_renamed.png keeps live zoom (resetZoom: false).
+        int countBeforeModify = transitions.Count;
+        await Task.Delay(50);
+        WritePng(img2Renamed, 16, 16, Colors.DarkGreen);
+        await WaitUntilAsync(() => transitions.Count > countBeforeModify && vm.CurrentImage?.PixelWidth == 16);
+        Assert.False(transitions[^1].ResetZoom);
+        Assert.Equal(zoom2, vm.GetSavedZoomState(img2Renamed));
+
+        // New image arrival with Auto-Follow ON opens at default fit, while returning to 2_renamed.png restores zoom.
+        int countBeforeAdd = transitions.Count;
+        WritePng(Path.Combine(boardDir, "4.png"), 18, 18, Colors.Gold);
+        await WaitUntilAsync(() => transitions.Count > countBeforeAdd && vm.CurrentFileName == "4.png");
+        Assert.True(transitions[^1].ResetZoom);
+        Assert.Null(transitions[^1].RestoreZoomState);
+
+        int countBeforeReturn = transitions.Count;
+        vm.SelectItem(vm.Items.Single(i => i.FileName == "2_renamed.png"));
+        await WaitUntilAsync(() => transitions.Count > countBeforeReturn && vm.CurrentFileName == "2_renamed.png");
+        Assert.True(transitions[^1].ResetZoom);
+        Assert.Equal(zoom2, transitions[^1].RestoreZoomState);
+
+        // Deleting 2_renamed.png removes its saved zoom state.
+        File.Delete(img2Renamed);
+        await WaitUntilAsync(() => vm.Items.All(i => i.FileName != "2_renamed.png"));
+        Assert.Null(vm.GetSavedZoomState(img2Renamed));
+
+        // Opening another folder clears saved zoom states.
+        vm.SaveZoomState(img3, new ImageZoomState(2.2, 0.4, 0.6));
+        vm.OpenFolder(otherDir);
+        await WaitUntilAsync(() => vm.WatchedFolder == otherDir);
+        Assert.Null(vm.GetSavedZoomState(img3));
+    }
+
     private static async Task<FolderSnapshotEventArgs> WaitForSnapshotAsync(
         List<FolderSnapshotEventArgs> snapshots,
         SemaphoreSlim signal,

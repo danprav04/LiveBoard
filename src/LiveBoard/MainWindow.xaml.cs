@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     private Point _panStartTranslate;
     private long _fadeSequence;
     private bool _suppressFilmstripSelection;
+    private string? _displayedImagePath;
 
     private WindowState _restoreWindowState = WindowState.Normal;
     private WindowStyle _restoreWindowStyle = WindowStyle.SingleBorderWindow;
@@ -112,6 +113,11 @@ public partial class MainWindow : Window
         {
             RevealHudTemporarily();
         }
+        else if (e.PropertyName == nameof(MainViewModel.CurrentImage) && _viewModel.CurrentImage is null)
+        {
+            _displayedImagePath = null;
+            ApplyZoomState(null);
+        }
         else if (e.PropertyName == nameof(MainViewModel.IsSettingsOpen))
         {
             if (_viewModel.IsSettingsOpen)
@@ -154,8 +160,10 @@ public partial class MainWindow : Window
     {
         if (e.ResetZoom)
         {
-            ResetZoom();
+            ApplyZoomState(e.RestoreZoomState);
         }
+
+        _displayedImagePath = e.ImagePath;
 
         long seq = ++_fadeSequence;
         CurrImageLayer.BeginAnimation(OpacityProperty, null);
@@ -661,6 +669,7 @@ public partial class MainWindow : Window
 
         ClampPan();
         _viewModel.ZoomPercent = (int)Math.Round(newScale * 100.0);
+        SaveCurrentZoomState();
     }
 
     private void ClampPan()
@@ -684,20 +693,66 @@ public partial class MainWindow : Window
 
     private void ResetZoom()
     {
+        _viewModel.ClearZoomState(_displayedImagePath);
+        ApplyZoomState(null);
+    }
+
+    private void ApplyZoomState(ImageZoomState? state)
+    {
         _isPanning = false;
         if (ViewportHost.IsMouseCaptured)
         {
             ViewportHost.ReleaseMouseCapture();
         }
 
-        ZoomScale.ScaleX = 1.0;
-        ZoomScale.ScaleY = 1.0;
-        ZoomTranslate.X = 0.0;
-        ZoomTranslate.Y = 0.0;
-        _viewModel.ZoomPercent = 100;
+        if (state is { IsZoomed: true } zoom)
+        {
+            double scale = Math.Clamp(zoom.Scale, MinZoom, MaxZoom);
+            var clampedZoom = new ImageZoomState(scale, zoom.CenterX, zoom.CenterY);
+            var (tx, ty) = clampedZoom.ComputeTranslate(ViewportHost.ActualWidth, ViewportHost.ActualHeight);
+
+            ZoomScale.ScaleX = scale;
+            ZoomScale.ScaleY = scale;
+            ZoomTranslate.X = tx;
+            ZoomTranslate.Y = ty;
+            _viewModel.ZoomPercent = (int)Math.Round(scale * 100.0);
+        }
+        else
+        {
+            ZoomScale.ScaleX = 1.0;
+            ZoomScale.ScaleY = 1.0;
+            ZoomTranslate.X = 0.0;
+            ZoomTranslate.Y = 0.0;
+            _viewModel.ZoomPercent = 100;
+        }
+
         if (Cursor == Cursors.SizeAll)
         {
             Cursor = Cursors.Arrow;
+        }
+    }
+
+    private void SaveCurrentZoomState()
+    {
+        if (string.IsNullOrEmpty(_displayedImagePath))
+        {
+            return;
+        }
+
+        var state = ImageZoomState.Capture(
+            ZoomScale.ScaleX,
+            ZoomTranslate.X,
+            ZoomTranslate.Y,
+            ViewportHost.ActualWidth,
+            ViewportHost.ActualHeight);
+
+        if (state.HasValue)
+        {
+            _viewModel.SaveZoomState(_displayedImagePath, state.Value);
+        }
+        else
+        {
+            _viewModel.ClearZoomState(_displayedImagePath);
         }
     }
 
@@ -729,6 +784,7 @@ public partial class MainWindow : Window
         ZoomTranslate.X = _panStartTranslate.X + (current.X - _panStartPoint.X);
         ZoomTranslate.Y = _panStartTranslate.Y + (current.Y - _panStartPoint.Y);
         ClampPan();
+        SaveCurrentZoomState();
     }
 
     private void OnViewportMouseLeftButtonUp(object sender, MouseButtonEventArgs e)

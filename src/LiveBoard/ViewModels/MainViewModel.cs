@@ -9,14 +9,22 @@ namespace LiveBoard.ViewModels;
 
 public sealed class SlideTransitionEventArgs : EventArgs
 {
-    public SlideTransitionEventArgs(bool shouldCrossFade, bool resetZoom)
+    public SlideTransitionEventArgs(
+        bool shouldCrossFade,
+        bool resetZoom,
+        string? imagePath = null,
+        ImageZoomState? restoreZoomState = null)
     {
         ShouldCrossFade = shouldCrossFade;
         ResetZoom = resetZoom;
+        ImagePath = imagePath;
+        RestoreZoomState = restoreZoomState;
     }
 
     public bool ShouldCrossFade { get; }
     public bool ResetZoom { get; }
+    public string? ImagePath { get; }
+    public ImageZoomState? RestoreZoomState { get; }
 }
 
 public sealed class MainViewModel : ObservableObject, IDisposable
@@ -36,6 +44,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private CancellationTokenSource? _browserScanCts;
     private long _browserScanId;
     private readonly List<FolderEntry> _allBrowserEntries = new();
+    private readonly Dictionary<string, ImageZoomState> _zoomStates = new(StringComparer.OrdinalIgnoreCase);
 
     private string? _watchedFolder;
     private string? _currentPath;
@@ -128,7 +137,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             () => DefaultFolder = null,
             () => HasDefaultFolder);
         JumpToLatestCommand = new RelayCommand(JumpToLatest);
-        ResetZoomCommand = new RelayCommand(() => ZoomResetRequested?.Invoke(this, EventArgs.Empty));
+        ResetZoomCommand = new RelayCommand(() =>
+        {
+            if (_currentPath is not null)
+            {
+                _zoomStates.Remove(_currentPath);
+            }
+
+            ZoomResetRequested?.Invoke(this, EventArgs.Empty);
+        });
 
         _watcher.SnapshotUpdated += OnWatcherSnapshotUpdated;
     }
@@ -1219,6 +1236,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
         CancelAllLoads();
         _thumbnailCache.Clear();
+        _zoomStates.Clear();
         ClearNewImageBanner();
         ReleaseAllItemThumbnails();
 
@@ -1353,15 +1371,29 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     private void ApplySnapshot(FolderSnapshotEventArgs snapshot)
     {
-        // Invalidate removed thumbnails promptly.
+        // Invalidate removed thumbnails and saved zoom states promptly.
         foreach (string deleted in snapshot.DeletedPaths)
         {
             _thumbnailCache.RemovePath(deleted);
+            _zoomStates.Remove(deleted);
         }
 
-        foreach (var (oldPath, _) in snapshot.RenamedPaths)
+        if (snapshot.RenamedPaths.Count > 0)
         {
-            _thumbnailCache.RemovePath(oldPath);
+            var renamedZooms = new List<(string NewPath, ImageZoomState State)>();
+            foreach (var (oldPath, newPath) in snapshot.RenamedPaths)
+            {
+                _thumbnailCache.RemovePath(oldPath);
+                if (_zoomStates.Remove(oldPath, out var savedZoom))
+                {
+                    renamedZooms.Add((newPath, savedZoom));
+                }
+            }
+
+            foreach (var (newPath, savedZoom) in renamedZooms)
+            {
+                _zoomStates[newPath] = savedZoom;
+            }
         }
 
         // Preserve selection across renames.
@@ -1394,6 +1426,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (Items.Count == 0)
         {
             CancelAllLoads();
+            _zoomStates.Clear();
             ClearNewImageBanner();
             _currentPath = null;
             _latestAddedPath = null;
@@ -1543,7 +1576,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 CurrentIndex = idx;
                 UpdateActiveFlags();
                 ActiveSlideChanged?.Invoke(this, idx);
-                ApplyLoadedResult(result, crossFade: hadPriorImage, resetZoom: true);
+                ApplyLoadedResult(result, crossFade: hadPriorImage, resetZoom: true, targetItem.FullPath);
 
                 if (showToast && result.IsSuccess)
                 {
@@ -1618,7 +1651,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                     return;
                 }
 
-                ApplyLoadedResult(result, crossFade && CurrentImage is not null, resetZoom);
+                ApplyLoadedResult(result, crossFade && CurrentImage is not null, resetZoom, item.FullPath);
                 if (toastText is not null && result.IsSuccess)
                 {
                     ShowToast(toastText);
@@ -1627,7 +1660,44 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         });
     }
 
-    private void ApplyLoadedResult(LoadedImageResult result, bool crossFade, bool resetZoom)
+    public void SaveZoomState(string? imagePath, ImageZoomState state)
+    {
+        if (string.IsNullOrWhiteSpace(imagePath))
+        {
+            return;
+        }
+
+        if (!state.IsZoomed)
+        {
+            _zoomStates.Remove(imagePath);
+            return;
+        }
+
+        _zoomStates[imagePath] = new ImageZoomState(
+            state.Scale,
+            Math.Clamp(state.CenterX, 0.0, 1.0),
+            Math.Clamp(state.CenterY, 0.0, 1.0));
+    }
+
+    public void ClearZoomState(string? imagePath)
+    {
+        if (!string.IsNullOrWhiteSpace(imagePath))
+        {
+            _zoomStates.Remove(imagePath);
+        }
+    }
+
+    public ImageZoomState? GetSavedZoomState(string? imagePath)
+    {
+        if (string.IsNullOrWhiteSpace(imagePath))
+        {
+            return null;
+        }
+
+        return _zoomStates.TryGetValue(imagePath, out var state) ? state : null;
+    }
+
+    private void ApplyLoadedResult(LoadedImageResult result, bool crossFade, bool resetZoom, string? imagePath)
     {
         if (result.IsSuccess && result.Image is not null)
         {
@@ -1638,17 +1708,21 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _currentWriteUtc = result.LastWriteTimeUtc;
             OnPropertyChanged(nameof(CurrentImageTooltip));
 
+            ImageZoomState? restoreZoom = resetZoom && imagePath is not null
+                ? GetSavedZoomState(imagePath)
+                : null;
+
             if (crossFade && CurrentImage is not null)
             {
                 PreviousImage = CurrentImage;
                 CurrentImage = result.Image;
-                SlideDisplayed?.Invoke(this, new SlideTransitionEventArgs(shouldCrossFade: true, resetZoom));
+                SlideDisplayed?.Invoke(this, new SlideTransitionEventArgs(shouldCrossFade: true, resetZoom, imagePath, restoreZoom));
             }
             else
             {
                 PreviousImage = null;
                 CurrentImage = result.Image;
-                SlideDisplayed?.Invoke(this, new SlideTransitionEventArgs(shouldCrossFade: false, resetZoom));
+                SlideDisplayed?.Invoke(this, new SlideTransitionEventArgs(shouldCrossFade: false, resetZoom, imagePath, restoreZoom));
             }
         }
         else
@@ -1658,7 +1732,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _currentPixelWidth = 0;
             _currentPixelHeight = 0;
             LoadErrorMessage = result.ErrorMessage ?? "Unable to load image.";
-            SlideDisplayed?.Invoke(this, new SlideTransitionEventArgs(shouldCrossFade: false, resetZoom));
+            SlideDisplayed?.Invoke(this, new SlideTransitionEventArgs(shouldCrossFade: false, resetZoom: true, imagePath: null, restoreZoomState: null));
         }
     }
 
