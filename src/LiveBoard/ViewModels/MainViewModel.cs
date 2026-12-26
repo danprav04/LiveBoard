@@ -107,9 +107,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         OpenFolderBrowserCommand = new RelayCommand(OpenFolderBrowserSmart);
         CloseFolderBrowserCommand = new RelayCommand(CloseFolderBrowser, () => HasFolder);
         BrowserGoUpCommand = new RelayCommand(BrowserGoUp, () => CanBrowserGoUp);
-        BrowserGoToDefaultCommand = new RelayCommand(
-            () => { if (!string.IsNullOrWhiteSpace(_settings.DefaultFolder) && Directory.Exists(_settings.DefaultFolder)) BrowseFolder(_settings.DefaultFolder); },
-            () => CanBrowserJumpToDefault);
+        GoToDefaultFolderCommand = new RelayCommand(GoToDefaultFolder, () => CanGoToDefaultFolder);
+        BrowserGoToDefaultCommand = new RelayCommand(BrowserGoToDefault, () => CanBrowserJumpToDefault);
         BrowserRefreshCommand = new RelayCommand(() => { if (!string.IsNullOrWhiteSpace(_browserFolder)) _ = RefreshBrowserEntriesAsync(_browserFolder, showSpinner: true); });
         BrowserToggleSortCommand = new RelayCommand(ToggleBrowserSortMode);
         WatchBrowserFolderCommand = new RelayCommand(
@@ -159,6 +158,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand OpenFolderBrowserCommand { get; }
     public RelayCommand CloseFolderBrowserCommand { get; }
     public RelayCommand BrowserGoUpCommand { get; }
+    public RelayCommand GoToDefaultFolderCommand { get; }
     public RelayCommand BrowserGoToDefaultCommand { get; }
     public RelayCommand BrowserRefreshCommand { get; }
     public RelayCommand BrowserToggleSortCommand { get; }
@@ -216,6 +216,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(CanBrowserGoUp));
                 OnPropertyChanged(nameof(CanBrowserJumpToDefault));
                 OnPropertyChanged(nameof(CanSetBrowserAsDefault));
+                OnPropertyChanged(nameof(BrowserHomeTooltip));
                 BrowserGoUpCommand.RaiseCanExecuteChanged();
                 BrowserGoToDefaultCommand.RaiseCanExecuteChanged();
                 WatchBrowserFolderCommand.RaiseCanExecuteChanged();
@@ -247,9 +248,53 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     }
 
     public bool CanBrowserJumpToDefault =>
-        !string.IsNullOrWhiteSpace(_settings.DefaultFolder) &&
-        Directory.Exists(_settings.DefaultFolder) &&
-        !string.Equals(_browserFolder, _settings.DefaultFolder, StringComparison.OrdinalIgnoreCase);
+        TryGetValidDefaultFolder(out string defaultFolder) &&
+        !string.Equals(_browserFolder, defaultFolder, StringComparison.OrdinalIgnoreCase);
+
+    public bool CanGoToDefaultFolder => TryGetValidDefaultFolder(out _);
+
+    public string HomeTooltip
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_settings.DefaultFolder))
+            {
+                return "Home — set a default folder in Settings (Ctrl+,)";
+            }
+
+            string? normalized = NormalizeOptionalFolder(_settings.DefaultFolder);
+            if (normalized is null || !Directory.Exists(normalized))
+            {
+                return $"Default folder not found: {_settings.DefaultFolder}";
+            }
+
+            return $"Home — {normalized} (H / Alt+Home)";
+        }
+    }
+
+    public string BrowserHomeTooltip
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(_settings.DefaultFolder))
+            {
+                return "Home — set a default folder in Settings (Ctrl+,)";
+            }
+
+            string? normalized = NormalizeOptionalFolder(_settings.DefaultFolder);
+            if (normalized is null || !Directory.Exists(normalized))
+            {
+                return $"Default folder not found: {_settings.DefaultFolder}";
+            }
+
+            if (string.Equals(_browserFolder, normalized, StringComparison.OrdinalIgnoreCase))
+            {
+                return $"At default folder: {normalized}";
+            }
+
+            return $"Home — {normalized} (Alt+Home)";
+        }
+    }
 
     public bool CanSetBrowserAsDefault =>
         !string.IsNullOrWhiteSpace(_browserFolder) &&
@@ -312,12 +357,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             {
                 _settings.DefaultFolder = normalized;
                 OnPropertyChanged();
-                OnPropertyChanged(nameof(HasDefaultFolder));
-                OnPropertyChanged(nameof(DefaultFolderDisplay));
-                OnPropertyChanged(nameof(CanBrowserJumpToDefault));
-                OnPropertyChanged(nameof(CanSetBrowserAsDefault));
-                ClearDefaultFolderCommand.RaiseCanExecuteChanged();
-                BrowserGoToDefaultCommand.RaiseCanExecuteChanged();
+                NotifyDefaultFolderStateChanged();
                 SaveSettings();
                 ShowToast(normalized is null ? "Default folder cleared" : "Default folder saved");
             }
@@ -348,7 +388,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public bool IsSettingsOpen
     {
         get => _isSettingsOpen;
-        set => SetProperty(ref _isSettingsOpen, value);
+        set
+        {
+            if (SetProperty(ref _isSettingsOpen, value) && value)
+            {
+                NotifyDefaultFolderStateChanged();
+            }
+        }
     }
 
     public string SettingsFilePath => _settingsService.SettingsPath;
@@ -696,6 +742,77 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         BrowseFolder(target);
     }
 
+    public void GoToDefaultFolder()
+    {
+        if (string.IsNullOrWhiteSpace(_settings.DefaultFolder))
+        {
+            ShowToast("No default folder set");
+            return;
+        }
+
+        string? defaultFolder = NormalizeOptionalFolder(_settings.DefaultFolder);
+        if (defaultFolder is null || !Directory.Exists(defaultFolder))
+        {
+            NotifyDefaultFolderStateChanged();
+            ShowToast("Default folder not found");
+            return;
+        }
+
+        IsSettingsOpen = false;
+
+        bool hasSubfolders = _folderBrowser.HasVisibleSubfolders(defaultFolder);
+        bool shouldBrowse = hasSubfolders && (
+            _settings.OpenPickerOnLaunch ||
+            (!_settings.WatchSubfolders && !_folderBrowser.HasDirectSupportedImages(defaultFolder)));
+
+        if (shouldBrowse)
+        {
+            if (!string.IsNullOrEmpty(_browserSearchText))
+            {
+                _browserSearchText = string.Empty;
+                OnPropertyChanged(nameof(BrowserSearchText));
+            }
+
+            BrowseFolder(defaultFolder);
+            return;
+        }
+
+        if (!IsFolderBrowserOpen &&
+            !string.IsNullOrWhiteSpace(_watchedFolder) &&
+            string.Equals(_watchedFolder, defaultFolder, StringComparison.OrdinalIgnoreCase))
+        {
+            ShowToast("Already at default folder");
+            return;
+        }
+
+        OpenFolder(defaultFolder, allowAutoBrowserRedirect: false);
+    }
+
+    public void BrowserGoToDefault()
+    {
+        if (string.IsNullOrWhiteSpace(_settings.DefaultFolder))
+        {
+            ShowToast("No default folder set");
+            return;
+        }
+
+        string? defaultFolder = NormalizeOptionalFolder(_settings.DefaultFolder);
+        if (defaultFolder is null || !Directory.Exists(defaultFolder))
+        {
+            NotifyDefaultFolderStateChanged();
+            ShowToast("Default folder not found");
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(_browserSearchText))
+        {
+            _browserSearchText = string.Empty;
+            OnPropertyChanged(nameof(BrowserSearchText));
+        }
+
+        BrowseFolder(defaultFolder);
+    }
+
     public void CloseFolderBrowser()
     {
         if (HasFolder)
@@ -986,6 +1103,33 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         }
 
         return null;
+    }
+
+    private bool TryGetValidDefaultFolder(out string path)
+    {
+        path = string.Empty;
+        string? normalized = NormalizeOptionalFolder(_settings.DefaultFolder);
+        if (normalized is null || !Directory.Exists(normalized))
+        {
+            return false;
+        }
+
+        path = normalized;
+        return true;
+    }
+
+    private void NotifyDefaultFolderStateChanged()
+    {
+        OnPropertyChanged(nameof(HasDefaultFolder));
+        OnPropertyChanged(nameof(DefaultFolderDisplay));
+        OnPropertyChanged(nameof(CanGoToDefaultFolder));
+        OnPropertyChanged(nameof(HomeTooltip));
+        OnPropertyChanged(nameof(CanBrowserJumpToDefault));
+        OnPropertyChanged(nameof(CanSetBrowserAsDefault));
+        OnPropertyChanged(nameof(BrowserHomeTooltip));
+        ClearDefaultFolderCommand.RaiseCanExecuteChanged();
+        GoToDefaultFolderCommand.RaiseCanExecuteChanged();
+        BrowserGoToDefaultCommand.RaiseCanExecuteChanged();
     }
 
     private static string? NormalizeOptionalFolder(string? folderPath)

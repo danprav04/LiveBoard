@@ -72,7 +72,7 @@
         <Border Visibility="{Binding ShowWelcomeState, Converter={StaticResource BoolToVisibility}}"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center"
-                MaxWidth="440"
+                MaxWidth="460"
                 Margin="24"
                 Padding="36,34"
                 CornerRadius="16"
@@ -143,6 +143,28 @@
                     </Button>
 
                     <Button Style="{StaticResource SubtleButton}"
+                            Command="{Binding GoToDefaultFolderCommand}"
+                            Visibility="{Binding CanGoToDefaultFolder, Converter={StaticResource BoolToVisibility}}"
+                            Height="39"
+                            Padding="13,0"
+                            Margin="0,0,8,0"
+                            Focusable="False"
+                            ToolTip="{Binding HomeTooltip}">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Path Data="{StaticResource HomeIconGeometry}"
+                                  Stroke="{DynamicResource TextPrimary}"
+                                  StrokeThickness="1.55"
+                                  StrokeLineJoin="Round"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  Width="14" Height="14"
+                                  Stretch="Uniform"
+                                  Margin="0,0,6,0" />
+                            <TextBlock Text="Home" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+
+                    <Button Style="{StaticResource SubtleButton}"
                             Command="{Binding OpenSettingsCommand}"
                             Height="39"
                             Padding="13,0"
@@ -175,7 +197,7 @@
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center"
                     Margin="28"
-                    MaxWidth="480">
+                    MaxWidth="620">
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,10">
                 <Ellipse Width="8" Height="8"
                          Fill="{DynamicResource LiveDotBrush}"
@@ -206,6 +228,27 @@
                         Padding="14,7"
                         Margin="0,0,8,0"
                         Focusable="False" />
+                <Button Style="{StaticResource SubtleButton}"
+                        Command="{Binding GoToDefaultFolderCommand}"
+                        Visibility="{Binding CanGoToDefaultFolder, Converter={StaticResource BoolToVisibility}}"
+                        Height="32"
+                        Padding="11,0"
+                        Margin="0,0,8,0"
+                        ToolTip="{Binding HomeTooltip}"
+                        Focusable="False">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Path Data="{StaticResource HomeIconGeometry}"
+                              Stroke="{DynamicResource TextPrimary}"
+                              StrokeThickness="1.55"
+                              StrokeLineJoin="Round"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round"
+                              Width="13.5" Height="13.5"
+                              Stretch="Uniform"
+                              Margin="0,0,6,0" />
+                        <TextBlock Text="Home" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
                 <Button Style="{StaticResource SubtleButton}"
                         Click="OnOpenFolderClick"
                         Content="Change Folder"
@@ -459,6 +502,24 @@
                                Fill="{DynamicResource DividerBrush}"
                                Margin="6,0,6,0"
                                VerticalAlignment="Center" />
+
+                    <!-- Home / Default folder (H / Alt+Home) -->
+                    <Button Style="{StaticResource HudButton}"
+                            Command="{Binding GoToDefaultFolderCommand}"
+                            Width="30" MinWidth="30" Padding="0"
+                            Margin="0,0,2,0"
+                            ToolTip="{Binding HomeTooltip}"
+                            ToolTipService.ShowOnDisabled="True"
+                            Focusable="False">
+                        <Path Data="{StaticResource HomeIconGeometry}"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.55"
+                              StrokeLineJoin="Round"
+                              StrokeStartLineCap="Round"
+                              StrokeEndLineCap="Round"
+                              Width="14" Height="14"
+                              Stretch="Uniform" />
+                    </Button>
 
                     <!-- Browse Lessons / Folders Directory (B) -->
                     <Button Style="{StaticResource HudButton}"
@@ -845,7 +906,7 @@
                             <Button Style="{StaticResource HudButton}"
                                     Command="{Binding BrowserGoUpCommand}"
                                     Width="28" Height="28" MinWidth="28" Padding="0"
-                                    Margin="0,0,8,0"
+                                    Margin="0,0,4,0"
                                     ToolTip="Up to parent folder"
                                     Focusable="False">
                                 <Path Data="M12,19 V5 M5,12 L12,5 L19,12"
@@ -857,6 +918,22 @@
                                       Width="14" Height="14"
                                       Stretch="Uniform" />
                             </Button>
+                            <Button Style="{StaticResource HudButton}"
+                                    Command="{Binding BrowserGoToDefaultCommand}"
+                                    Width="28" Height="28" MinWidth="28" Padding="0"
+                                    Margin="0,0,8,0"
+                                    ToolTip="{Binding BrowserHomeTooltip}"
+                                    ToolTipService.ShowOnDisabled="True"
+                                    Focusable="False">
+                                <Path Data="{StaticResource HomeIconGeometry}"
+                                      Stroke="{DynamicResource TextPrimary}"
+                                      StrokeThickness="1.6"
+                                      StrokeLineJoin="Round"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      Width="14" Height="14"
+                                      Stretch="Uniform" />
+                            </Button>
                             <TextBlock Text="{Binding BrowserFolderName}"
                                        FontFamily="{StaticResource UiFont}"
                                        FontSize="20"
@@ -865,22 +942,12 @@
                                        TextTrimming="CharacterEllipsis"
                                        VerticalAlignment="Center" />
                             <Button Style="{StaticResource SubtleButton}"
-                                    Command="{Binding BrowserGoToDefaultCommand}"
-                                    Visibility="{Binding CanBrowserJumpToDefault, Converter={StaticResource BoolToVisibility}}"
-                                    Content="Default"
-                                    Padding="8,2"
-                                    FontSize="11"
-                                    Margin="10,0,0,0"
-                                    VerticalAlignment="Center"
-                                    ToolTip="Jump back to your default folder"
-                                    Focusable="False" />
-                            <Button Style="{StaticResource SubtleButton}"
                                     Click="OnBrowserSetAsDefaultClick"
                                     Visibility="{Binding CanSetBrowserAsDefault, Converter={StaticResource BoolToVisibility}}"
                                     Content="Set as Default"
                                     Padding="8,2"
                                     FontSize="11"
-                                    Margin="6,0,0,0"
+                                    Margin="10,0,0,0"
                                     VerticalAlignment="Center"
                                     ToolTip="Make this directory your startup default folder"
                                     Focusable="False" />
@@ -890,7 +957,7 @@
                                    FontSize="11"
                                    Foreground="{DynamicResource TextMuted}"
                                    TextTrimming="CharacterEllipsis"
-                                   Margin="36,2,0,0"
+                                   Margin="68,2,0,0"
                                    ToolTip="{Binding BrowserFolder}" />
                     </StackPanel>
                 </DockPanel>
@@ -1187,25 +1254,47 @@
                                            TextTrimming="CharacterEllipsis"
                                            ToolTip="{Binding DefaultFolderDisplay}" />
                             </Border>
-                            <StackPanel Orientation="Horizontal">
-                                <Button Style="{StaticResource SubtleButton}"
-                                        Click="OnBrowseDefaultFolderClick"
-                                        Content="Browse..."
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right"
+                                        Style="{StaticResource SubtleButton}"
+                                        Command="{Binding GoToDefaultFolderCommand}"
                                         Padding="11,5"
-                                        Margin="0,0,6,0"
-                                        Focusable="False" />
-                                <Button Style="{StaticResource SubtleButton}"
-                                        Command="{Binding UseCurrentAsDefaultFolderCommand}"
-                                        Content="Use Current"
-                                        Padding="11,5"
-                                        Margin="0,0,6,0"
-                                        Focusable="False" />
-                                <Button Style="{StaticResource SubtleButton}"
-                                        Command="{Binding ClearDefaultFolderCommand}"
-                                        Content="Clear"
-                                        Padding="11,5"
-                                        Focusable="False" />
-                            </StackPanel>
+                                        ToolTip="{Binding HomeTooltip}"
+                                        ToolTipService.ShowOnDisabled="True"
+                                        Focusable="False">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path Data="{StaticResource HomeIconGeometry}"
+                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              StrokeThickness="1.55"
+                                              StrokeLineJoin="Round"
+                                              StrokeStartLineCap="Round"
+                                              StrokeEndLineCap="Round"
+                                              Width="13" Height="13"
+                                              Stretch="Uniform"
+                                              Margin="0,0,5,0" />
+                                        <TextBlock Text="Home" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Style="{StaticResource SubtleButton}"
+                                            Click="OnBrowseDefaultFolderClick"
+                                            Content="Browse..."
+                                            Padding="11,5"
+                                            Margin="0,0,6,0"
+                                            Focusable="False" />
+                                    <Button Style="{StaticResource SubtleButton}"
+                                            Command="{Binding UseCurrentAsDefaultFolderCommand}"
+                                            Content="Use Current"
+                                            Padding="11,5"
+                                            Margin="0,0,6,0"
+                                            Focusable="False" />
+                                    <Button Style="{StaticResource SubtleButton}"
+                                            Command="{Binding ClearDefaultFolderCommand}"
+                                            Content="Clear"
+                                            Padding="11,5"
+                                            Focusable="False" />
+                                </StackPanel>
+                            </DockPanel>
                         </StackPanel>
                     </Border>
 

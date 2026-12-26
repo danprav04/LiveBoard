@@ -403,6 +403,92 @@ public sealed class LiveBoardTests : IDisposable
     }
 
     [Fact]
+    public async Task MainViewModel_GoToDefaultFolder_HandlesBrowseFlatMissingAndBrowserJump()
+    {
+        string globalRoot = Path.Combine(_tempRoot, "home_whiteboards");
+        string lesson1 = Path.Combine(globalRoot, "Lesson 1");
+        string nestedTopic = Path.Combine(globalRoot, "Topic A");
+        string nestedLesson = Path.Combine(nestedTopic, "Sub 1");
+        string flatDefault = Path.Combine(_tempRoot, "flat_default");
+        string otherFolder = Path.Combine(_tempRoot, "other_folder");
+        Directory.CreateDirectory(lesson1);
+        Directory.CreateDirectory(nestedLesson);
+        Directory.CreateDirectory(flatDefault);
+        Directory.CreateDirectory(otherFolder);
+
+        WritePng(Path.Combine(lesson1, "01.png"), 10, 10, Colors.SteelBlue);
+        WritePng(Path.Combine(nestedLesson, "01.png"), 10, 10, Colors.SeaGreen);
+        WritePng(Path.Combine(flatDefault, "flat.png"), 10, 10, Colors.Goldenrod);
+        WritePng(Path.Combine(otherFolder, "other.png"), 10, 10, Colors.Purple);
+
+        var toasts = new List<string>();
+        string settingsPath = Path.Combine(_tempRoot, "home_settings.json");
+        using var watcher = new FolderWatcherService(TimeSpan.FromMilliseconds(250));
+        using var vm = new MainViewModel(
+            watcher: watcher,
+            settingsService: new SettingsService(settingsPath),
+            initialSettings: new AppSettings(),
+            dispatch: action => action());
+        vm.ToastTriggered += (_, t) => toasts.Add(t);
+
+        // No default folder configured -> disabled and helpful tooltip/toast.
+        Assert.False(vm.CanGoToDefaultFolder);
+        Assert.False(vm.GoToDefaultFolderCommand.CanExecute(null));
+        Assert.Contains("Settings", vm.HomeTooltip);
+        vm.GoToDefaultFolder();
+        Assert.Contains("No default folder set", toasts);
+
+        // Configure default folder with subfolders; enable both WatchSubfolders and OpenPickerOnLaunch.
+        vm.DefaultFolder = globalRoot;
+        vm.WatchSubfolders = true;
+        vm.OpenPickerOnLaunch = true;
+        Assert.True(vm.CanGoToDefaultFolder);
+        Assert.True(vm.GoToDefaultFolderCommand.CanExecute(null));
+        Assert.Contains(globalRoot, vm.HomeTooltip);
+
+        // Watching another folder, open Settings, press Home -> closes Settings and opens browser at DefaultFolder.
+        vm.OpenFolder(otherFolder);
+        await WaitUntilAsync(() => vm.WatchedFolder == otherFolder);
+        vm.IsSettingsOpen = true;
+        vm.BrowserSearchText = "stale";
+        vm.GoToDefaultFolderCommand.Execute(null);
+        await WaitUntilAsync(() => !vm.IsSettingsOpen && vm.IsFolderBrowserOpen && vm.BrowserFolder == globalRoot);
+        Assert.Equal(string.Empty, vm.BrowserSearchText);
+        Assert.False(vm.CanBrowserJumpToDefault);
+        Assert.Contains("At default folder", vm.BrowserHomeTooltip);
+
+        // Navigate deeper in browser -> Home button in browser jumps straight back to DefaultFolder.
+        vm.BrowseFolder(nestedTopic);
+        await WaitUntilAsync(() => vm.BrowserFolder == nestedTopic && vm.CanBrowserJumpToDefault);
+        vm.BrowserSearchText = "Sub";
+        vm.BrowserGoToDefaultCommand.Execute(null);
+        await WaitUntilAsync(() => vm.BrowserFolder == globalRoot);
+        Assert.Equal(string.Empty, vm.BrowserSearchText);
+
+        // With OpenPickerOnLaunch OFF and WatchSubfolders ON, Home watches DefaultFolder directly.
+        vm.OpenPickerOnLaunch = false;
+        vm.GoToDefaultFolderCommand.Execute(null);
+        Assert.False(vm.IsFolderBrowserOpen);
+        Assert.Equal(globalRoot, vm.WatchedFolder);
+        vm.GoToDefaultFolderCommand.Execute(null);
+        Assert.Contains("Already at default folder", toasts);
+
+        // Flat default folder (no subfolders) opens directly even when OpenPickerOnLaunch is ON.
+        vm.OpenPickerOnLaunch = true;
+        vm.DefaultFolder = flatDefault;
+        vm.GoToDefaultFolderCommand.Execute(null);
+        await WaitUntilAsync(() => !vm.IsFolderBrowserOpen && vm.WatchedFolder == flatDefault && vm.Items.Count == 1);
+
+        // Missing default folder fails gracefully and refreshes CanExecute.
+        Directory.Delete(flatDefault, recursive: true);
+        vm.GoToDefaultFolder();
+        Assert.Contains("Default folder not found", toasts);
+        Assert.False(vm.CanGoToDefaultFolder);
+        Assert.False(vm.GoToDefaultFolderCommand.CanExecute(null));
+        Assert.Contains("not found", vm.HomeTooltip);
+    }
+
+    [Fact]
     public void FolderBrowserService_SortsFiltersAndCountsNestedFolders()
     {
         string root = Path.Combine(_tempRoot, "lessons");
@@ -422,6 +508,10 @@ public sealed class LiveBoardTests : IDisposable
         WritePng(Path.Combine(hiddenDot, "skip.png"), 8, 8, Colors.Black);
 
         var tBase = new DateTime(2026, 12, 1, 10, 0, 0, DateTimeKind.Utc);
+        Directory.SetLastWriteTimeUtc(l2, tBase);
+        Directory.SetLastWriteTimeUtc(l10, tBase);
+        Directory.SetLastWriteTimeUtc(nestedGroup, tBase);
+        Directory.SetLastWriteTimeUtc(nestedSub, tBase);
         File.SetLastWriteTimeUtc(p1, tBase.AddMinutes(5));
         File.SetLastWriteTimeUtc(p2, tBase.AddMinutes(20));
         File.SetLastWriteTimeUtc(p3, tBase.AddMinutes(1));

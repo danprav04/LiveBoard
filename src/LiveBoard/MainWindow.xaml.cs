@@ -428,6 +428,25 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Alt+Home jumps directly to the default folder from anywhere.
+        if (e.Key == Key.System && e.SystemKey == Key.Home && Keyboard.Modifiers == ModifierKeys.Alt)
+        {
+            if (_viewModel.IsFolderBrowserOpen && !_viewModel.IsSettingsOpen)
+            {
+                if (_viewModel.CanBrowserJumpToDefault)
+                {
+                    _viewModel.BrowserGoToDefaultCommand.Execute(null);
+                }
+            }
+            else
+            {
+                _viewModel.GoToDefaultFolder();
+            }
+
+            e.Handled = true;
+            return;
+        }
+
         if (_viewModel.IsSettingsOpen)
         {
             if (e.Key == Key.Escape)
@@ -524,6 +543,11 @@ public partial class MainWindow : Window
 
             case Key.B:
                 _viewModel.OpenFolderBrowserSmart();
+                e.Handled = true;
+                break;
+
+            case Key.H:
+                _viewModel.GoToDefaultFolder();
                 e.Handled = true;
                 break;
 

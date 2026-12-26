@@ -17,7 +17,8 @@ Designed to publish as a portable single-file `.exe` with zero external webviews
 - **Auto-hiding floating HUD & filmstrip**: Hides all chrome after ~1.5s of idle time. Move the mouse to reveal a sleek translucent pill bar and edge Prev/Next arrows. Toggle a virtualized, async-loaded bottom thumbnail strip with `T`.
 - **Dark & light whiteboard themes**: Matte dark canvas (`#0E0F12`) with dark Windows title bar (`DwmSetWindowAttribute`), or clean light whiteboard (`#F8F9FA`) via `L`.
 - **In-app lesson / folder browser (`B`)**: Point **Default Folder** at a global directory (e.g. `Gemini Whiteboards`) and LiveBoard opens right into a live, searchable card grid of all lesson subfolders—complete with preview thumbnails, board counts, timestamps, and **Recent / Name** sorting. Switch lessons in one click without ever opening a Windows dialog or getting stuck on an empty parent folder.
-- **Settings & default folder**: Open Settings via the gear icon (`Ctrl+,`) to configure a **Default Folder** and toggle **Show folder browser on launch** (enabled by default).
+- **Home shortcut to default folder**: Jump directly to your configured default folder from the floating HUD bar, Settings, Folder Browser header, welcome screen, or empty folder state via the **Home** button (`H` or `Alt+Home`).
+- **Settings & default folder**: Open Settings via the gear icon (`Ctrl+,`) to configure a **Default Folder**, jump straight to it, and toggle **Show folder browser on launch** (enabled by default).
 - **Persistent settings**: Saves default folder, startup picker preference, last watched folder, sort mode, theme, Always-on-Top state, Watch Subfolders toggle, and validated window bounds in `%LocalAppData%\LiveBoard\settings.json`.
 
 ## Keyboard & Mouse Shortcuts
@@ -34,6 +35,7 @@ Designed to publish as a portable single-file `.exe` with zero external webviews
 | `T` | Toggle bottom filmstrip |
 | `F` / `F11` (`Esc` to exit) | Toggle fullscreen |
 | `B` | Browse folders / switch lesson (in-app directory) |
+| `H` / `Alt+Home` | Go to default folder (Home) |
 | `O` / `Ctrl+O` | Open folder dialog |
 | `Ctrl+,` | Open Settings (default folder & startup browser) |
 | Mouse wheel / `+` / `-` | Zoom toward cursor (or horizontal scroll over filmstrip) |
