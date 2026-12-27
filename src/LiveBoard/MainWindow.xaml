@@ -211,7 +211,7 @@
                            VerticalAlignment="Center" />
             </StackPanel>
 
-            <TextBlock Text="{Binding WatchedFolder}"
+            <TextBlock Text="{Binding WatchedFolder, Converter={StaticResource BidiPath}}"
                        FontFamily="{StaticResource MonoFont}"
                        FontSize="11.5"
                        Foreground="{DynamicResource TextMuted}"
@@ -219,7 +219,7 @@
                        TextAlignment="Center"
                        HorizontalAlignment="Center"
                        Margin="0,0,0,18"
-                       ToolTip="{Binding WatchedFolder}" />
+                       ToolTip="{Binding WatchedFolder, Converter={StaticResource BidiPath}}" />
 
             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                 <Button Style="{StaticResource PrimaryButton}"
@@ -293,7 +293,7 @@
                 BorderBrush="{DynamicResource BorderCard}"
                 BorderThickness="1">
             <StackPanel HorizontalAlignment="Center">
-                <TextBlock Text="{Binding CurrentFileName}"
+                <TextBlock Text="{Binding CurrentFileName, Converter={StaticResource BidiFileName}}"
                            FontFamily="{StaticResource UiFont}"
                            FontSize="14"
                            FontWeight="Medium"
@@ -457,7 +457,7 @@
                     </Border>
 
                     <!-- Filename with rich metadata tooltip -->
-                    <TextBlock Text="{Binding CurrentFileName}"
+                    <TextBlock Text="{Binding CurrentFileName, Converter={StaticResource BidiFileName}}"
                                FontFamily="{StaticResource UiFont}"
                                FontSize="12.5"
                                FontWeight="Medium"
@@ -470,7 +470,7 @@
                                Visibility="{Binding HasImages, Converter={StaticResource BoolToVisibility}}" />
 
                     <!-- Watched folder label when empty -->
-                    <TextBlock Text="{Binding WatchedFolderName}"
+                    <TextBlock Text="{Binding WatchedFolderName, Converter={StaticResource BidiName}}"
                                FontFamily="{StaticResource UiFont}"
                                FontSize="12.5"
                                FontWeight="Medium"
@@ -479,7 +479,7 @@
                                TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center"
                                Margin="0,0,6,0"
-                               ToolTip="{Binding WatchedFolder}"
+                               ToolTip="{Binding WatchedFolder, Converter={StaticResource BidiPath}}"
                                Visibility="{Binding IsWaitingForImages, Converter={StaticResource BoolToVisibility}}" />
 
                     <!-- Clickable zoom reset badge (only shown when zoomed != 100%) -->
@@ -770,7 +770,7 @@
                                     BorderThickness="1.5"
                                     ClipToBounds="True"
                                     SnapsToDevicePixels="True"
-                                    ToolTip="{Binding RelativePath}"
+                                    ToolTip="{Binding RelativePath, Converter={StaticResource BidiFilePath}}"
                                     Loaded="OnThumbnailContainerLoaded"
                                     Unloaded="OnThumbnailContainerUnloaded"
                                     DataContextChanged="OnThumbnailContainerDataContextChanged">
@@ -934,7 +934,7 @@
                                       Width="14" Height="14"
                                       Stretch="Uniform" />
                             </Button>
-                            <TextBlock Text="{Binding BrowserFolderName}"
+                            <TextBlock Text="{Binding BrowserFolderName, Converter={StaticResource BidiName}}"
                                        FontFamily="{StaticResource UiFont}"
                                        FontSize="20"
                                        FontWeight="SemiBold"
@@ -952,13 +952,13 @@
                                     ToolTip="Make this directory your startup default folder"
                                     Focusable="False" />
                         </StackPanel>
-                        <TextBlock Text="{Binding BrowserFolder}"
+                        <TextBlock Text="{Binding BrowserFolder, Converter={StaticResource BidiPath}}"
                                    FontFamily="{StaticResource MonoFont}"
                                    FontSize="11"
                                    Foreground="{DynamicResource TextMuted}"
                                    TextTrimming="CharacterEllipsis"
                                    Margin="68,2,0,0"
-                                   ToolTip="{Binding BrowserFolder}" />
+                                   ToolTip="{Binding BrowserFolder, Converter={StaticResource BidiPath}}" />
                     </StackPanel>
                 </DockPanel>
 
@@ -1119,7 +1119,7 @@
 
                                             <!-- Folder Name & Updated Time -->
                                             <StackPanel Grid.Row="1" Margin="12,10,12,8" VerticalAlignment="Center">
-                                                <TextBlock Text="{Binding Name}"
+                                                <TextBlock Text="{Binding Name, Converter={StaticResource BidiName}}"
                                                            FontFamily="{StaticResource UiFont}"
                                                            FontSize="13.5"
                                                            FontWeight="Medium"
@@ -1247,12 +1247,12 @@
                                     CornerRadius="7"
                                     Padding="10,7"
                                     Margin="0,0,0,9">
-                                <TextBlock Text="{Binding DefaultFolderDisplay}"
+                                <TextBlock Text="{Binding DefaultFolderDisplay, Converter={StaticResource BidiPath}}"
                                            FontFamily="{StaticResource MonoFont}"
                                            FontSize="11.5"
                                            Foreground="{DynamicResource TextSecondary}"
                                            TextTrimming="CharacterEllipsis"
-                                           ToolTip="{Binding DefaultFolderDisplay}" />
+                                           ToolTip="{Binding DefaultFolderDisplay, Converter={StaticResource BidiPath}}" />
                             </Border>
                             <DockPanel>
                                 <Button DockPanel.Dock="Right"
@@ -1436,14 +1436,14 @@
                                 Content="Done"
                                 Padding="18,7"
                                 Focusable="False" />
-                        <TextBlock Text="{Binding SettingsFilePath}"
+                        <TextBlock Text="{Binding SettingsFilePath, Converter={StaticResource BidiPath}}"
                                    FontFamily="{StaticResource MonoFont}"
                                    FontSize="10"
                                    Foreground="{DynamicResource TextMuted}"
                                    VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis"
                                    Margin="0,0,12,0"
-                                   ToolTip="{Binding SettingsFilePath}" />
+                                   ToolTip="{Binding SettingsFilePath, Converter={StaticResource BidiPath}}" />
                     </DockPanel>
                 </StackPanel>
             </Border>

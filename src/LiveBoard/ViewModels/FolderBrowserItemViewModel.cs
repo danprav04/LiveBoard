@@ -35,7 +35,7 @@ public sealed class FolderBrowserItemViewModel : ObservableObject
 
     public string LastActivityLabel => FormatRelativeTime(Entry.LastActivityUtc);
     public string TooltipText =>
-        $"{Entry.Name}  •  {Entry.BadgeText}  •  Updated {Entry.LastActivityUtc.ToLocalTime():g}";
+        $"{BidiText.FormatSegment(Entry.Name)}  •  {Entry.BadgeText}  •  Updated {Entry.LastActivityUtc.ToLocalTime():g}";
 
     public bool IsCurrent
     {

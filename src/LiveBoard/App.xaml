@@ -14,6 +14,10 @@
             <conv:BoolToVisibilityConverter x:Key="InvertBoolToVisibility" Invert="True" />
             <conv:NullToVisibilityConverter x:Key="NullToVisibility" />
             <conv:NullToVisibilityConverter x:Key="InvertNullToVisibility" Invert="True" />
+            <conv:BidiPathConverter x:Key="BidiPath" />
+            <conv:BidiPathConverter x:Key="BidiFilePath" LastSegmentIsFileName="True" />
+            <conv:BidiNameConverter x:Key="BidiName" />
+            <conv:BidiFileNameConverter x:Key="BidiFileName" />
         </ResourceDictionary>
     </Application.Resources>
 </Application>

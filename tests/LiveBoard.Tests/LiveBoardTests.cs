@@ -746,6 +746,93 @@ public sealed class LiveBoardTests : IDisposable
         Assert.Null(vm.GetSavedZoomState(img3));
     }
 
+    [Fact]
+    public void BidiText_LeavesLtrStringsUnchanged_AndIsolatesRtlPathsAndNames()
+    {
+        const char LRM = BidiText.LeftToRightMark;
+        const char RLM = BidiText.RightToLeftMark;
+
+        // Pure LTR strings pass through untouched with no invisible characters.
+        string asciiPath = @"C:\Users\Daniel\AppData\Local\LiveBoard\settings.json";
+        Assert.Equal(asciiPath, BidiText.FormatPath(asciiPath));
+        Assert.Equal(asciiPath, BidiText.FormatPath(asciiPath, lastSegmentIsFileName: true));
+        Assert.Equal("Lesson 1", BidiText.FormatSegment("Lesson 1"));
+        Assert.Equal("slide_01.png", BidiText.FormatFileName("slide_01.png"));
+        Assert.Equal(string.Empty, BidiText.FormatPath(null));
+
+        // Hebrew multi-segment path keeps separators surrounded by LRM and brackets closed by RLM.
+        string hebrewPath = @"G:\My Drive\Projects\Gemini Whiteboards\מד״ר מ (104136)\גיליונות 3-4";
+        string formatted = BidiText.FormatPath(hebrewPath);
+        Assert.Equal(
+            $"{LRM}G:{LRM}\\{LRM}My Drive{LRM}\\{LRM}Projects{LRM}\\{LRM}Gemini Whiteboards{LRM}\\{LRM}{RLM}מד״ר מ (104136){RLM}{LRM}\\{LRM}{RLM}גיליונות 3-4{RLM}{LRM}",
+            formatted);
+        Assert.DoesNotContain($"{LRM}{LRM}", formatted, StringComparison.Ordinal);
+        Assert.DoesNotContain($"{RLM}{RLM}", formatted, StringComparison.Ordinal);
+
+        // Relative file path isolates RTL folder segments and keeps the extension outside the RTL stem.
+        string relPath = @"מד״ר מ (104136)\גיליונות 3-4\סיכום (1).png";
+        Assert.Equal(
+            $"{LRM}{RLM}מד״ר מ (104136){RLM}{LRM}\\{LRM}{RLM}גיליונות 3-4{RLM}{LRM}\\{LRM}{RLM}סיכום (1){RLM}{LRM}.png{LRM}",
+            BidiText.FormatPath(relPath, lastSegmentIsFileName: true));
+
+        // Dotted folder names with an RTL prefix before an ASCII suffix also keep trailing brackets paired.
+        string dottedDir = @"G:\מד״ר מ (104136).v2";
+        Assert.Equal($"{LRM}G:{LRM}\\{LRM}{RLM}מד״ר מ (104136){RLM}{LRM}.v2{LRM}", BidiText.FormatPath(dottedDir));
+
+        // UNC paths, forward slashes, and trailing separators do not introduce duplicate LRMs.
+        string unc = @"\\server\share\מד״ר מ (104136)\גיליונות 3-4\";
+        string uncFormatted = BidiText.FormatPath(unc);
+        Assert.DoesNotContain($"{LRM}{LRM}", uncFormatted, StringComparison.Ordinal);
+        Assert.StartsWith($"{LRM}\\{LRM}\\{LRM}server{LRM}\\{LRM}share", uncFormatted, StringComparison.Ordinal);
+        Assert.EndsWith($"{RLM}גיליונות 3-4{RLM}{LRM}\\{LRM}", uncFormatted, StringComparison.Ordinal);
+
+        string forward = "G:/My Drive/מד״ר מ (104136)/גיליונות 3-4";
+        Assert.Contains($"{LRM}/{LRM}", BidiText.FormatPath(forward), StringComparison.Ordinal);
+
+        // Mixed RTL/LTR segments choose start/end marks independently.
+        Assert.Equal($"{RLM}גיליונות 3-4 (draft){LRM}", BidiText.FormatSegment("גיליונות 3-4 (draft)"));
+        Assert.Equal($"01 - מד״ר מ (104136){RLM}{LRM}", BidiText.FormatSegment("01 - מד״ר מ (104136)"));
+        Assert.Equal($"01 - גיליון{RLM}{LRM}", BidiText.FormatSegment("01 - גיליון"));
+        Assert.Equal($"{RLM}סיכום (1){RLM}{LRM}.png{LRM}", BidiText.FormatFileName("סיכום (1).png"));
+    }
+
+    [Fact]
+    public async Task MainViewModel_FormatsRtlDisplayMetadataWithoutMutatingRawPaths()
+    {
+        string rtlRoot = Path.Combine(_tempRoot, "מד״ר מ (104136)");
+        string rtlLesson = Path.Combine(rtlRoot, "גיליונות 3-4");
+        Directory.CreateDirectory(rtlLesson);
+        WritePng(Path.Combine(rtlLesson, "סיכום (1).png"), 12, 12, Colors.SteelBlue);
+
+        string settingsPath = Path.Combine(_tempRoot, "rtl_settings.json");
+        using var watcher = new FolderWatcherService(TimeSpan.FromMilliseconds(250));
+        using var vm = new MainViewModel(
+            watcher: watcher,
+            settingsService: new SettingsService(settingsPath),
+            initialSettings: new AppSettings { DefaultFolder = rtlRoot },
+            dispatch: action => action());
+
+        vm.BrowseFolder(rtlLesson);
+        await WaitUntilAsync(() => vm.BrowserFolder == rtlLesson);
+
+        // Raw VM path properties stay clean for filesystem checks.
+        Assert.Equal(rtlLesson, vm.BrowserFolder);
+        Assert.Equal("גיליונות 3-4", vm.BrowserFolderName);
+        Assert.Contains(BidiText.FormatPath(rtlRoot), vm.BrowserHomeTooltip);
+
+        vm.OpenFolder(rtlLesson, allowAutoBrowserRedirect: false);
+        await WaitUntilAsync(() => vm.Items.Count == 1 && vm.CurrentFileName == "סיכום (1).png");
+        Assert.Equal(rtlLesson, vm.WatchedFolder);
+        Assert.Contains(BidiText.FormatFileName("סיכום (1).png"), vm.WindowTitle);
+        Assert.Contains(BidiText.FormatSegment("גיליונות 3-4"), vm.WindowTitle);
+        Assert.Contains(BidiText.FormatPath("סיכום (1).png", lastSegmentIsFileName: true), vm.CurrentImageTooltip);
+        Assert.Contains(BidiText.FormatPath(rtlRoot), vm.HomeTooltip);
+
+        // Empty search message isolates Hebrew query text.
+        vm.BrowserSearchText = "מד״ר מ (104136)";
+        Assert.Equal($"No folders matching \"{BidiText.FormatSegment("מד״ר מ (104136)")}\"", vm.BrowserEmptyMessage);
+    }
+
     private static async Task<FolderSnapshotEventArgs> WaitForSnapshotAsync(
         List<FolderSnapshotEventArgs> snapshots,
         SemaphoreSlim signal,

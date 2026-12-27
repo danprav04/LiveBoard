@@ -282,10 +282,10 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             string? normalized = NormalizeOptionalFolder(_settings.DefaultFolder);
             if (normalized is null || !Directory.Exists(normalized))
             {
-                return $"Default folder not found: {_settings.DefaultFolder}";
+                return $"Default folder not found: {BidiText.FormatPath(_settings.DefaultFolder)}";
             }
 
-            return $"Home — {normalized} (H / Alt+Home)";
+            return $"Home — {BidiText.FormatPath(normalized)} (H / Alt+Home)";
         }
     }
 
@@ -301,15 +301,15 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             string? normalized = NormalizeOptionalFolder(_settings.DefaultFolder);
             if (normalized is null || !Directory.Exists(normalized))
             {
-                return $"Default folder not found: {_settings.DefaultFolder}";
+                return $"Default folder not found: {BidiText.FormatPath(_settings.DefaultFolder)}";
             }
 
             if (string.Equals(_browserFolder, normalized, StringComparison.OrdinalIgnoreCase))
             {
-                return $"At default folder: {normalized}";
+                return $"At default folder: {BidiText.FormatPath(normalized)}";
             }
 
-            return $"Home — {normalized} (Alt+Home)";
+            return $"Home — {BidiText.FormatPath(normalized)} (Alt+Home)";
         }
     }
 
@@ -362,7 +362,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public string BrowserEmptyMessage =>
         string.IsNullOrWhiteSpace(_browserSearchText)
             ? "No subfolders in this directory yet"
-            : $"No folders matching \"{_browserSearchText.Trim()}\"";
+            : $"No folders matching \"{BidiText.FormatSegment(_browserSearchText.Trim())}\"";
 
     public string? DefaultFolder
     {
@@ -492,7 +492,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             var item = CurrentItem;
             if (item is null) return string.Empty;
 
-            var parts = new List<string> { item.RelativePath };
+            var parts = new List<string> { BidiText.FormatPath(item.RelativePath, lastSegmentIsFileName: true) };
             if (_currentPixelWidth > 0 && _currentPixelHeight > 0)
             {
                 parts.Add($"{_currentPixelWidth} × {_currentPixelHeight}");
@@ -670,12 +670,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         get
         {
             if (!HasFolder) return "LiveBoard";
+            string folder = BidiText.FormatSegment(WatchedFolderName);
             if (!string.IsNullOrEmpty(CurrentFileName))
             {
-                return $"{CurrentFileName} — {WatchedFolderName} — LiveBoard";
+                return $"{BidiText.FormatFileName(CurrentFileName)} — {folder} — LiveBoard";
             }
 
-            return $"{WatchedFolderName} — LiveBoard";
+            return $"{folder} — LiveBoard";
         }
     }
 
