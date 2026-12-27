@@ -97,3 +97,7 @@ tests/LiveBoard.Tests/
 ```
 
 > **Note on `.webp`:** WebP decoding uses the native Windows Imaging Component (WIC) codec, which is built into Windows 11 and available on Windows 10 via Microsoft's **WebP Image Extension**. If missing, LiveBoard handles it gracefully without crashing.
+
+## TODO
+
+- [ ] Build an Android version of LiveBoard
