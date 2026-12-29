@@ -30,6 +30,7 @@ public sealed class SlideTransitionEventArgs : EventArgs
 public sealed class MainViewModel : ObservableObject, IDisposable
 {
     private readonly FolderWatcherService _watcher;
+    private readonly FolderWatcherService _defaultFolderWatcher;
     private readonly FolderBrowserService _folderBrowser;
     private readonly ImageLoaderService _imageLoader;
     private readonly ThumbnailCache _thumbnailCache;
@@ -45,6 +46,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private long _browserScanId;
     private readonly List<FolderEntry> _allBrowserEntries = new();
     private readonly Dictionary<string, ImageZoomState> _zoomStates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DefaultFolderChangeKind> _pendingDefaultFolderChanges = new(StringComparer.OrdinalIgnoreCase);
 
     private string? _watchedFolder;
     private string? _currentPath;
@@ -77,6 +79,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private string _toastText = string.Empty;
     private bool _hasNewImageBanner;
     private string _newImageBannerText = string.Empty;
+    private FolderChangeNotification? _defaultFolderNotification;
+    private string? _watchedDefaultFolderRoot;
     private int _toastSequence;
     private bool _disposed;
 
@@ -87,9 +91,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         SettingsService? settingsService = null,
         Action<Action>? dispatch = null,
         AppSettings? initialSettings = null,
-        FolderBrowserService? folderBrowser = null)
+        FolderBrowserService? folderBrowser = null,
+        FolderWatcherService? defaultFolderWatcher = null)
     {
         _watcher = watcher ?? new FolderWatcherService();
+        _defaultFolderWatcher = defaultFolderWatcher ?? new FolderWatcherService(TimeSpan.FromMilliseconds(2500));
         _folderBrowser = folderBrowser ?? new FolderBrowserService();
         _imageLoader = imageLoader ?? new ImageLoaderService();
         _thumbnailCache = thumbnailCache ?? new ThumbnailCache(_imageLoader);
@@ -137,6 +143,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             () => DefaultFolder = null,
             () => HasDefaultFolder);
         JumpToLatestCommand = new RelayCommand(JumpToLatest);
+        JumpToDefaultFolderNotificationCommand = new RelayCommand(
+            JumpToDefaultFolderNotification,
+            () => _defaultFolderNotification is not null);
+        DismissDefaultFolderNotificationCommand = new RelayCommand(
+            DismissDefaultFolderNotification,
+            () => _defaultFolderNotification is not null);
         ResetZoomCommand = new RelayCommand(() =>
         {
             if (_currentPath is not null)
@@ -148,6 +160,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         });
 
         _watcher.SnapshotUpdated += OnWatcherSnapshotUpdated;
+        _defaultFolderWatcher.SnapshotUpdated += OnDefaultFolderSnapshotUpdated;
     }
 
     public event EventHandler<SlideTransitionEventArgs>? SlideDisplayed;
@@ -183,6 +196,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public RelayCommand UseCurrentAsDefaultFolderCommand { get; }
     public RelayCommand ClearDefaultFolderCommand { get; }
     public RelayCommand JumpToLatestCommand { get; }
+    public RelayCommand JumpToDefaultFolderNotificationCommand { get; }
+    public RelayCommand DismissDefaultFolderNotificationCommand { get; }
     public RelayCommand ResetZoomCommand { get; }
 
     public AppSettings CurrentSettings => _settings.Clone();
@@ -375,6 +390,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 _settings.DefaultFolder = normalized;
                 OnPropertyChanged();
                 NotifyDefaultFolderStateChanged();
+                SyncDefaultFolderWatcher(resetNotification: true);
                 SaveSettings();
                 ShowToast(normalized is null ? "Default folder cleared" : "Default folder saved");
             }
@@ -605,6 +621,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
                 {
                     _watcher.StartWatching(_watchedFolder, value, _settings.SortMode);
                 }
+
+                if (_defaultFolderNotification is not null &&
+                    IsPathActivelyWatched(_defaultFolderNotification.ImagePath))
+                {
+                    DismissDefaultFolderNotification();
+                }
             }
         }
     }
@@ -665,6 +687,39 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         private set => SetProperty(ref _newImageBannerText, value);
     }
 
+    public FolderChangeNotification? DefaultFolderNotification
+    {
+        get => _defaultFolderNotification;
+        private set
+        {
+            if (SetProperty(ref _defaultFolderNotification, value))
+            {
+                OnPropertyChanged(nameof(HasDefaultFolderNotification));
+                OnPropertyChanged(nameof(DefaultFolderNotificationTitle));
+                OnPropertyChanged(nameof(DefaultFolderNotificationFolder));
+                OnPropertyChanged(nameof(DefaultFolderNotificationFile));
+                OnPropertyChanged(nameof(DefaultFolderNotificationTooltip));
+                JumpToDefaultFolderNotificationCommand.RaiseCanExecuteChanged();
+                DismissDefaultFolderNotificationCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public bool HasDefaultFolderNotification => _defaultFolderNotification is not null;
+    public string DefaultFolderNotificationTitle => _defaultFolderNotification?.Headline ?? string.Empty;
+    public string DefaultFolderNotificationFolder =>
+        _defaultFolderNotification is null
+            ? string.Empty
+            : BidiText.FormatPath(_defaultFolderNotification.RelativeFolderPath);
+    public string DefaultFolderNotificationFile =>
+        _defaultFolderNotification is null
+            ? string.Empty
+            : BidiText.FormatFileName(_defaultFolderNotification.FileName);
+    public string DefaultFolderNotificationTooltip =>
+        _defaultFolderNotification is null
+            ? string.Empty
+            : BidiText.FormatPath(_defaultFolderNotification.ImagePath, lastSegmentIsFileName: true);
+
     public string WindowTitle
     {
         get
@@ -688,6 +743,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public void InitializeFromStartup(string? commandLinePath)
     {
         ThemeChanged?.Invoke(this, _settings.Theme);
+        SyncDefaultFolderWatcher(resetNotification: true);
 
         if (!string.IsNullOrWhiteSpace(commandLinePath) && TryOpenPath(commandLinePath))
         {
@@ -1260,6 +1316,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         _settings.LastWatchedFolder = normalized;
         SaveSettings();
 
+        if (_defaultFolderNotification is not null &&
+            IsPathActivelyWatched(_defaultFolderNotification.ImagePath))
+        {
+            DismissDefaultFolderNotification();
+        }
+
         _watcher.StartWatching(normalized, _settings.WatchSubfolders, _settings.SortMode);
     }
 
@@ -1355,6 +1417,282 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
     public void ToggleTheme() =>
         Theme = _settings.Theme == ThemeMode.Dark ? ThemeMode.Light : ThemeMode.Dark;
+
+    public void JumpToDefaultFolderNotification()
+    {
+        var notification = _defaultFolderNotification;
+        if (notification is null)
+        {
+            return;
+        }
+
+        DismissDefaultFolderNotification();
+        IsSettingsOpen = false;
+
+        bool fileExists = File.Exists(notification.ImagePath);
+        bool dirExists = Directory.Exists(notification.FolderPath);
+
+        if (!fileExists)
+        {
+            if (dirExists)
+            {
+                OpenFolder(notification.FolderPath, allowAutoBrowserRedirect: false);
+                ShowToast("Image was removed — opened folder");
+            }
+            else
+            {
+                ShowToast("Folder no longer exists");
+            }
+
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_watchedFolder) &&
+            string.Equals(_watchedFolder, notification.FolderPath, StringComparison.OrdinalIgnoreCase))
+        {
+            IsFolderBrowserOpen = false;
+            int existingIndex = FindIndexByPath(notification.ImagePath);
+            if (existingIndex >= 0)
+            {
+                SelectIndex(existingIndex, crossFade: true, resetZoom: true);
+                return;
+            }
+        }
+
+        OpenFolder(notification.FolderPath, initialSelectFilePath: notification.ImagePath, allowAutoBrowserRedirect: false);
+    }
+
+    public void DismissDefaultFolderNotification()
+    {
+        _pendingDefaultFolderChanges.Clear();
+        DefaultFolderNotification = null;
+    }
+
+    private void SyncDefaultFolderWatcher(bool resetNotification)
+    {
+        if (!TryGetValidDefaultFolder(out string defaultFolder))
+        {
+            _watchedDefaultFolderRoot = null;
+            _defaultFolderWatcher.StopWatching();
+            DismissDefaultFolderNotification();
+            return;
+        }
+
+        if (string.Equals(_watchedDefaultFolderRoot, defaultFolder, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        _watchedDefaultFolderRoot = defaultFolder;
+        if (resetNotification)
+        {
+            DismissDefaultFolderNotification();
+        }
+
+        _defaultFolderWatcher.StartWatching(defaultFolder, watchSubfolders: true, SortMode.DateModified);
+    }
+
+    private void OnDefaultFolderSnapshotUpdated(object? sender, FolderSnapshotEventArgs e)
+    {
+        _dispatch(() =>
+        {
+            if (_disposed || e.Kind == FolderSnapshotKind.Initial)
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(_watchedDefaultFolderRoot) ||
+                !string.Equals(e.RootFolder, _watchedDefaultFolderRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
+            ApplyDefaultFolderSnapshot(e, _watchedDefaultFolderRoot);
+        });
+    }
+
+    private void ApplyDefaultFolderSnapshot(FolderSnapshotEventArgs snapshot, string defaultFolder)
+    {
+        if (snapshot.DeletedPaths.Count > 0)
+        {
+            foreach (string deleted in snapshot.DeletedPaths)
+            {
+                _pendingDefaultFolderChanges.Remove(deleted);
+            }
+        }
+
+        if (snapshot.RenamedPaths.Count > 0)
+        {
+            var movedPending = new List<(string NewPath, DefaultFolderChangeKind Kind)>();
+            foreach (var (oldPath, newPath) in snapshot.RenamedPaths)
+            {
+                if (_pendingDefaultFolderChanges.Remove(oldPath, out var existingKind) &&
+                    !IsPathActivelyWatched(newPath))
+                {
+                    movedPending.Add((newPath, existingKind));
+                }
+            }
+
+            foreach (var (newPath, kind) in movedPending)
+            {
+                _pendingDefaultFolderChanges[newPath] = kind;
+            }
+        }
+
+        var unwatchedAdded = snapshot.Added
+            .Where(item => !IsPathActivelyWatched(item.FullPath))
+            .ToList();
+        var unwatchedModified = snapshot.Modified
+            .Where(item => !IsPathActivelyWatched(item.FullPath))
+            .ToList();
+
+        var addedOrModifiedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in unwatchedAdded)
+        {
+            addedOrModifiedPaths.Add(item.FullPath);
+            _pendingDefaultFolderChanges[item.FullPath] = DefaultFolderChangeKind.Added;
+        }
+
+        foreach (var item in unwatchedModified)
+        {
+            addedOrModifiedPaths.Add(item.FullPath);
+            if (!_pendingDefaultFolderChanges.TryGetValue(item.FullPath, out var existing) ||
+                existing != DefaultFolderChangeKind.Added)
+            {
+                _pendingDefaultFolderChanges[item.FullPath] = DefaultFolderChangeKind.Modified;
+            }
+        }
+
+        var unwatchedRenamed = new List<ImageItem>();
+        if (snapshot.RenamedPaths.Count > 0)
+        {
+            var itemsByPath = snapshot.Items.ToDictionary(i => i.FullPath, StringComparer.OrdinalIgnoreCase);
+            foreach (string newPath in snapshot.RenamedPaths.Values)
+            {
+                if (!addedOrModifiedPaths.Contains(newPath) &&
+                    !IsPathActivelyWatched(newPath) &&
+                    itemsByPath.TryGetValue(newPath, out var renamedItem))
+                {
+                    unwatchedRenamed.Add(renamedItem);
+                    _pendingDefaultFolderChanges.TryAdd(newPath, DefaultFolderChangeKind.Renamed);
+                }
+            }
+        }
+
+        if (unwatchedAdded.Count == 0 && unwatchedModified.Count == 0 && unwatchedRenamed.Count == 0)
+        {
+            return;
+        }
+
+        ImageItem target;
+        DefaultFolderChangeKind targetKind;
+        if (unwatchedAdded.Count > 0)
+        {
+            target = PickNewestItem(unwatchedAdded);
+            targetKind = DefaultFolderChangeKind.Added;
+        }
+        else if (unwatchedModified.Count > 0)
+        {
+            target = PickNewestItem(unwatchedModified);
+            targetKind = DefaultFolderChangeKind.Modified;
+        }
+        else
+        {
+            target = PickNewestItem(unwatchedRenamed);
+            targetKind = DefaultFolderChangeKind.Renamed;
+        }
+
+        string folderPath = GetNormalizedDirectory(target.FullPath) ?? defaultFolder;
+        string relativeFolder = Path.GetRelativePath(defaultFolder, folderPath);
+        string displayRelativeFolder = relativeFolder == "."
+            ? (Path.GetFileName(defaultFolder) is { Length: > 0 } rootName ? rootName : defaultFolder)
+            : relativeFolder;
+        string folderLeaf = Path.GetFileName(folderPath) is { Length: > 0 } leaf ? leaf : folderPath;
+
+        int changeCount = _pendingDefaultFolderChanges.Count;
+        string headline = BuildNotificationHeadline(changeCount, targetKind);
+
+        DefaultFolderNotification = new FolderChangeNotification(
+            FolderPath: folderPath,
+            ImagePath: target.FullPath,
+            FolderDisplayName: folderLeaf,
+            RelativeFolderPath: displayRelativeFolder,
+            FileName: target.FileName,
+            Headline: headline,
+            ChangeCount: changeCount);
+    }
+
+    private string BuildNotificationHeadline(int totalCount, DefaultFolderChangeKind latestKind)
+    {
+        if (totalCount <= 1)
+        {
+            return latestKind switch
+            {
+                DefaultFolderChangeKind.Added => "New image",
+                DefaultFolderChangeKind.Modified => "Image updated",
+                DefaultFolderChangeKind.Renamed => "Image renamed",
+                _ => "Image changed"
+            };
+        }
+
+        int folderCount = _pendingDefaultFolderChanges.Keys
+            .Select(GetNormalizedDirectory)
+            .Where(dir => !string.IsNullOrEmpty(dir))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Count();
+
+        bool allAdded = _pendingDefaultFolderChanges.Values.All(k => k == DefaultFolderChangeKind.Added);
+        string noun = allAdded ? $"{totalCount} new images" : $"{totalCount} updates";
+        return folderCount > 1 ? $"{noun} • {folderCount} folders" : noun;
+    }
+
+    private bool IsPathActivelyWatched(string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(_watchedFolder) || string.IsNullOrWhiteSpace(fullPath))
+        {
+            return false;
+        }
+
+        string watchedRoot;
+        string normalizedFull;
+        try
+        {
+            watchedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_watchedFolder));
+            normalizedFull = Path.GetFullPath(fullPath);
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (_settings.WatchSubfolders)
+        {
+            return FileFilter.IsWithinRoot(watchedRoot, normalizedFull);
+        }
+
+        string? parentDir = GetNormalizedDirectory(normalizedFull);
+        return parentDir is not null &&
+               string.Equals(parentDir, watchedRoot, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? GetNormalizedDirectory(string fullPath)
+    {
+        try
+        {
+            string? dir = Path.GetDirectoryName(Path.GetFullPath(fullPath));
+            return string.IsNullOrEmpty(dir) ? null : Path.TrimEndingDirectorySeparator(dir);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static ImageItem PickNewestItem(IReadOnlyList<ImageItem> items) =>
+        items
+            .OrderBy(a => a.LastWriteTimeUtc)
+            .ThenBy(a => a.RelativePath, NaturalStringComparer.Instance)
+            .Last();
 
     private void OnWatcherSnapshotUpdated(object? sender, FolderSnapshotEventArgs e)
     {
@@ -1921,11 +2259,13 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         if (_disposed) return;
         _disposed = true;
         _watcher.SnapshotUpdated -= OnWatcherSnapshotUpdated;
+        _defaultFolderWatcher.SnapshotUpdated -= OnDefaultFolderSnapshotUpdated;
         CancelAllLoads();
         CancelBrowserScan();
         ReleaseAllItemThumbnails();
         ReleaseAllBrowserPreviews();
         _watcher.Dispose();
+        _defaultFolderWatcher.Dispose();
         _thumbnailCache.Dispose();
     }
 }

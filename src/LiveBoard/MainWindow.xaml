@@ -1169,6 +1169,121 @@
             </Grid>
         </Grid>
 
+        <!-- Layer 5.75: Persistent corner pop-up for changes under the default folder -->
+        <Border x:Name="DefaultFolderNotificationCard"
+                HorizontalAlignment="Right"
+                VerticalAlignment="Bottom"
+                Width="296"
+                Padding="13,10,10,11"
+                CornerRadius="12"
+                Background="{DynamicResource SurfaceCard}"
+                BorderBrush="{DynamicResource AccentSoftBorder}"
+                BorderThickness="1"
+                Visibility="Collapsed"
+                Opacity="0"
+                IsHitTestVisible="False"
+                Panel.ZIndex="28"
+                SnapsToDevicePixels="True"
+                RenderTransformOrigin="0.5,0.5">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Margin" Value="0,0,18,18" />
+                    <Style.Triggers>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding HasFolder}" Value="True" />
+                                <Condition Binding="{Binding IsFolderBrowserOpen}" Value="False" />
+                                <Condition Binding="{Binding IsFilmstripVisible}" Value="False" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Margin" Value="0,0,18,64" />
+                        </MultiDataTrigger>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding HasFolder}" Value="True" />
+                                <Condition Binding="{Binding IsFolderBrowserOpen}" Value="False" />
+                                <Condition Binding="{Binding IsFilmstripVisible}" Value="True" />
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Margin" Value="0,0,18,172" />
+                        </MultiDataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <Border.RenderTransform>
+                <TranslateTransform x:Name="DefaultFolderNotificationTranslate" Y="10" />
+            </Border.RenderTransform>
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="22" ShadowDepth="6" Opacity="0.32" Color="{DynamicResource ShadowColor}" />
+            </Border.Effect>
+
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- Header row: live indicator, summary headline, dismiss X -->
+                <DockPanel Grid.Row="0">
+                    <Button DockPanel.Dock="Right"
+                            Style="{StaticResource HudButton}"
+                            Command="{Binding DismissDefaultFolderNotificationCommand}"
+                            Width="22" Height="22" MinWidth="22" Padding="0"
+                            Margin="6,-2,-1,0"
+                            ToolTip="Dismiss"
+                            Focusable="False">
+                        <Path Data="M6,6 L18,18 M18,6 L6,18"
+                              Stroke="{DynamicResource TextSecondary}"
+                              StrokeThickness="1.75"
+                              StrokeStartLineCap="Round"
+                              Width="10" Height="10"
+                              Stretch="Uniform" />
+                    </Button>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Ellipse Width="6.5" Height="6.5"
+                                 Fill="{DynamicResource LiveDotBrush}"
+                                 VerticalAlignment="Center"
+                                 Margin="0,0,7,0" />
+                        <TextBlock Text="{Binding DefaultFolderNotificationTitle}"
+                                   FontFamily="{StaticResource UiFont}"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimary}"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </DockPanel>
+
+                <!-- Body row: folder + filename on left, Jump button on right -->
+                <DockPanel Grid.Row="1" Margin="13.5,4,0,0">
+                    <Button DockPanel.Dock="Right"
+                            Style="{StaticResource PrimaryButton}"
+                            Command="{Binding JumpToDefaultFolderNotificationCommand}"
+                            Content="Jump"
+                            FontSize="12"
+                            Padding="12,5"
+                            Margin="10,0,0,0"
+                            VerticalAlignment="Bottom"
+                            ToolTip="Jump to image"
+                            Focusable="False" />
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding DefaultFolderNotificationFolder}"
+                                   FontFamily="{StaticResource UiFont}"
+                                   FontSize="12"
+                                   FontWeight="Medium"
+                                   Foreground="{DynamicResource TextSecondary}"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip="{Binding DefaultFolderNotificationTooltip}" />
+                        <TextBlock Text="{Binding DefaultFolderNotificationFile}"
+                                   FontFamily="{StaticResource MonoFont}"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource TextMuted}"
+                                   TextTrimming="CharacterEllipsis"
+                                   Margin="0,1,0,0"
+                                   ToolTip="{Binding DefaultFolderNotificationTooltip}" />
+                    </StackPanel>
+                </DockPanel>
+            </Grid>
+        </Border>
+
         <!-- Layer 6: Settings modal overlay -->
         <Grid x:Name="SettingsOverlay"
               Visibility="{Binding IsSettingsOpen, Converter={StaticResource BoolToVisibility}}"

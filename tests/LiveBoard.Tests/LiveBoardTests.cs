@@ -833,6 +833,198 @@ public sealed class LiveBoardTests : IDisposable
         Assert.Equal($"No folders matching \"{BidiText.FormatSegment("מד״ר מ (104136)")}\"", vm.BrowserEmptyMessage);
     }
 
+    [Fact]
+    public async Task MainViewModel_DefaultFolderWatcher_NotifiesForUnwatchedChangesAndJumps()
+    {
+        string defaultRoot = Path.Combine(_tempRoot, "def_watch_root");
+        string lesson1 = Path.Combine(defaultRoot, "Lesson 1");
+        string lesson2 = Path.Combine(defaultRoot, "Lesson 2");
+        string nestedDir = Path.Combine(defaultRoot, "Course A", "Topic 1");
+        string outsideDir = Path.Combine(_tempRoot, "outside");
+        Directory.CreateDirectory(lesson1);
+        Directory.CreateDirectory(lesson2);
+        Directory.CreateDirectory(nestedDir);
+        Directory.CreateDirectory(outsideDir);
+
+        WritePng(Path.Combine(lesson1, "l1_1.png"), 10, 10, Colors.SteelBlue);
+        WritePng(Path.Combine(lesson2, "l2_1.png"), 10, 10, Colors.SeaGreen);
+        WritePng(Path.Combine(outsideDir, "out_1.png"), 10, 10, Colors.SlateGray);
+
+        var toasts = new List<string>();
+        string settingsPath = Path.Combine(_tempRoot, "def_watch_settings.json");
+        using var activeWatcher = new FolderWatcherService(TimeSpan.FromMilliseconds(200));
+        using var defaultWatcher = new FolderWatcherService(TimeSpan.FromMilliseconds(200));
+        using var vm = new MainViewModel(
+            watcher: activeWatcher,
+            settingsService: new SettingsService(settingsPath),
+            initialSettings: new AppSettings { DefaultFolder = defaultRoot, OpenPickerOnLaunch = true },
+            dispatch: action => action(),
+            defaultFolderWatcher: defaultWatcher);
+        vm.ToastTriggered += (_, t) => toasts.Add(t);
+
+        // Start watching a folder completely outside DefaultFolder (e.g., via CLI).
+        vm.InitializeFromStartup(commandLinePath: outsideDir);
+        await WaitUntilAsync(() => vm.WatchedFolder == outsideDir && vm.Items.Count == 1);
+        await Task.Delay(350);
+        // Baseline scan must not trigger a pop-up.
+        Assert.False(vm.HasDefaultFolderNotification);
+
+        // Change inside the actively watched outside folder does not trigger default-folder pop-up.
+        WritePng(Path.Combine(outsideDir, "out_2.png"), 12, 12, Colors.Gray);
+        await WaitUntilAsync(() => vm.Items.Count == 2);
+        await Task.Delay(350);
+        Assert.False(vm.HasDefaultFolderNotification);
+
+        // New image in Lesson 2 under DefaultFolder triggers corner pop-up even while watching outsideDir.
+        string l2New = WritePng(Path.Combine(lesson2, "l2_2.png"), 14, 14, Colors.Coral);
+        await WaitUntilAsync(() => vm.HasDefaultFolderNotification);
+        Assert.Equal("New image", vm.DefaultFolderNotificationTitle);
+        Assert.Equal("Lesson 2", vm.DefaultFolderNotificationFolder);
+        Assert.Equal("l2_2.png", vm.DefaultFolderNotificationFile);
+        Assert.Equal(lesson2, vm.DefaultFolderNotification!.FolderPath);
+        Assert.Equal(l2New, vm.DefaultFolderNotification.ImagePath);
+
+        // Notification must NOT auto-dismiss after waiting longer than the toast timeout.
+        await Task.Delay(2500);
+        Assert.True(vm.HasDefaultFolderNotification);
+
+        // Second change in another unwatched folder updates headline with counts across folders.
+        string nestedNew = WritePng(Path.Combine(nestedDir, "t1_1.png"), 16, 16, Colors.Gold);
+        await WaitUntilAsync(() => vm.DefaultFolderNotification?.ImagePath == nestedNew);
+        Assert.Equal("2 new images • 2 folders", vm.DefaultFolderNotificationTitle);
+        Assert.Equal(Path.Combine("Course A", "Topic 1"), vm.DefaultFolderNotificationFolder);
+        Assert.Equal("t1_1.png", vm.DefaultFolderNotificationFile);
+
+        // Dismiss via X clears notification.
+        vm.DismissDefaultFolderNotificationCommand.Execute(null);
+        Assert.False(vm.HasDefaultFolderNotification);
+        Assert.Null(vm.DefaultFolderNotification);
+
+        // Jump opens the target folder and selects the exact image even when AutoFollow is OFF.
+        vm.AutoFollow = false;
+        string l1New = WritePng(Path.Combine(lesson1, "l1_2.png"), 18, 18, Colors.Orange);
+        await WaitUntilAsync(() => vm.HasDefaultFolderNotification && vm.DefaultFolderNotification?.ImagePath == l1New);
+        vm.JumpToDefaultFolderNotificationCommand.Execute(null);
+        await WaitUntilAsync(() => vm.WatchedFolder == lesson1 && vm.CurrentFileName == "l1_2.png" && vm.CurrentImage?.PixelWidth == 18);
+        Assert.False(vm.HasDefaultFolderNotification);
+        Assert.Equal("2 / 2", vm.CounterText);
+
+        // Change in actively watched Lesson 1 must NOT trigger default-folder pop-up.
+        WritePng(Path.Combine(lesson1, "l1_3.png"), 12, 12, Colors.Teal);
+        await WaitUntilAsync(() => vm.Items.Count == 3);
+        await Task.Delay(350);
+        Assert.False(vm.HasDefaultFolderNotification);
+
+        // Pure deletion in Lesson 2 does NOT trigger a pop-up.
+        File.Delete(l2New);
+        await Task.Delay(400);
+        Assert.False(vm.HasDefaultFolderNotification);
+
+        // Modification in Lesson 2 triggers "Image updated".
+        WritePng(Path.Combine(lesson2, "l2_1.png"), 20, 20, Colors.DarkRed);
+        await WaitUntilAsync(() => vm.HasDefaultFolderNotification);
+        Assert.Equal("Image updated", vm.DefaultFolderNotificationTitle);
+        Assert.Equal("Lesson 2", vm.DefaultFolderNotificationFolder);
+        Assert.Equal("l2_1.png", vm.DefaultFolderNotificationFile);
+
+        // Manually opening Lesson 2 clears the notification pointing into Lesson 2.
+        vm.OpenFolder(lesson2);
+        await WaitUntilAsync(() => vm.WatchedFolder == lesson2);
+        Assert.False(vm.HasDefaultFolderNotification);
+
+        // Rename inside Lesson 1 (now unwatched) triggers "Image renamed".
+        string l1Renamed = Path.Combine(lesson1, "l1_2_renamed.png");
+        File.Move(l1New, l1Renamed);
+        await WaitUntilAsync(() => vm.HasDefaultFolderNotification && vm.DefaultFolderNotification?.ImagePath == l1Renamed);
+        Assert.Equal("Image renamed", vm.DefaultFolderNotificationTitle);
+        Assert.Equal("l1_2_renamed.png", vm.DefaultFolderNotificationFile);
+
+        // Watching DefaultFolder with WatchSubfolders=false still notifies on subfolders.
+        vm.DismissDefaultFolderNotification();
+        vm.WatchSubfolders = false;
+        vm.OpenFolder(defaultRoot, allowAutoBrowserRedirect: false);
+        await WaitUntilAsync(() => vm.WatchedFolder == defaultRoot);
+        string rootDirect = WritePng(Path.Combine(defaultRoot, "direct.png"), 12, 12, Colors.Navy);
+        await WaitUntilAsync(() => vm.Items.Any(i => i.FullPath == rootDirect));
+        await Task.Delay(350);
+        Assert.False(vm.HasDefaultFolderNotification);
+
+        string subAgain = WritePng(Path.Combine(lesson1, "l1_sub.png"), 12, 12, Colors.Purple);
+        await WaitUntilAsync(() => vm.HasDefaultFolderNotification && vm.DefaultFolderNotification?.ImagePath == subAgain);
+
+        // Enabling WatchSubfolders while watching DefaultFolder dismisses the now-watched notification.
+        vm.WatchSubfolders = true;
+        Assert.False(vm.HasDefaultFolderNotification);
+        WritePng(Path.Combine(lesson1, "l1_sub2.png"), 12, 12, Colors.Maroon);
+        await WaitUntilAsync(() => vm.Items.Any(i => i.FileName == "l1_sub2.png"));
+        await Task.Delay(350);
+        Assert.False(vm.HasDefaultFolderNotification);
+
+        // Jump on a direct image in DefaultFolder opens DefaultFolder directly without redirecting to browser.
+        vm.WatchSubfolders = false;
+        vm.OpenFolder(lesson2);
+        await WaitUntilAsync(() => vm.WatchedFolder == lesson2);
+        string directNew = WritePng(Path.Combine(defaultRoot, "direct_2.png"), 14, 14, Colors.Lime);
+        await WaitUntilAsync(() => vm.HasDefaultFolderNotification && vm.DefaultFolderNotification?.ImagePath == directNew);
+        Assert.Equal("def_watch_root", vm.DefaultFolderNotificationFolder);
+        vm.JumpToDefaultFolderNotificationCommand.Execute(null);
+        await WaitUntilAsync(() => !vm.IsFolderBrowserOpen && vm.WatchedFolder == defaultRoot && vm.CurrentFileName == "direct_2.png");
+
+        // Jump when notified image was deleted before clicking opens its folder gracefully and toasts.
+        string vanished = WritePng(Path.Combine(lesson2, "vanished.png"), 10, 10, Colors.Black);
+        await WaitUntilAsync(() => vm.HasDefaultFolderNotification && vm.DefaultFolderNotification?.ImagePath == vanished);
+        File.Delete(vanished);
+        await Task.Delay(350);
+        Assert.True(vm.HasDefaultFolderNotification); // Deletion does not auto-dismiss existing pop-up.
+        vm.JumpToDefaultFolderNotificationCommand.Execute(null);
+        await WaitUntilAsync(() => vm.WatchedFolder == lesson2);
+        Assert.False(vm.HasDefaultFolderNotification);
+        Assert.Contains(toasts, t => t.Contains("Image was removed"));
+
+        // Clearing DefaultFolder stops watching and dismisses any active notification.
+        string lastAlert = WritePng(Path.Combine(lesson1, "last_alert.png"), 10, 10, Colors.Olive);
+        await WaitUntilAsync(() => vm.HasDefaultFolderNotification && vm.DefaultFolderNotification?.ImagePath == lastAlert);
+        vm.DefaultFolder = null;
+        Assert.False(vm.HasDefaultFolderNotification);
+        WritePng(Path.Combine(lesson1, "after_clear.png"), 10, 10, Colors.Pink);
+        await Task.Delay(400);
+        Assert.False(vm.HasDefaultFolderNotification);
+    }
+
+    [Fact]
+    public async Task MainViewModel_DefaultFolderNotification_FormatsRtlMetadataWithoutMutatingPaths()
+    {
+        string rtlRoot = Path.Combine(_tempRoot, "מד״ר מ (104136)");
+        string rtlLesson1 = Path.Combine(rtlRoot, "גיליון 1");
+        string rtlLesson2 = Path.Combine(rtlRoot, "גיליונות 3-4");
+        Directory.CreateDirectory(rtlLesson1);
+        Directory.CreateDirectory(rtlLesson2);
+        WritePng(Path.Combine(rtlLesson1, "לוח (1).png"), 10, 10, Colors.SteelBlue);
+
+        string settingsPath = Path.Combine(_tempRoot, "rtl_notify_settings.json");
+        using var activeWatcher = new FolderWatcherService(TimeSpan.FromMilliseconds(200));
+        using var defaultWatcher = new FolderWatcherService(TimeSpan.FromMilliseconds(200));
+        using var vm = new MainViewModel(
+            watcher: activeWatcher,
+            settingsService: new SettingsService(settingsPath),
+            initialSettings: new AppSettings { DefaultFolder = rtlRoot },
+            dispatch: action => action(),
+            defaultFolderWatcher: defaultWatcher);
+
+        vm.InitializeFromStartup(commandLinePath: rtlLesson1);
+        await WaitUntilAsync(() => vm.WatchedFolder == rtlLesson1);
+        await Task.Delay(350);
+
+        string rtlImg = WritePng(Path.Combine(rtlLesson2, "סיכום (1).png"), 12, 12, Colors.SeaGreen);
+        await WaitUntilAsync(() => vm.HasDefaultFolderNotification);
+
+        Assert.Equal(rtlLesson2, vm.DefaultFolderNotification!.FolderPath);
+        Assert.Equal(rtlImg, vm.DefaultFolderNotification.ImagePath);
+        Assert.Equal(BidiText.FormatPath("גיליונות 3-4"), vm.DefaultFolderNotificationFolder);
+        Assert.Equal(BidiText.FormatFileName("סיכום (1).png"), vm.DefaultFolderNotificationFile);
+        Assert.Equal(BidiText.FormatPath(rtlImg, lastSegmentIsFileName: true), vm.DefaultFolderNotificationTooltip);
+    }
+
     private static async Task<FolderSnapshotEventArgs> WaitForSnapshotAsync(
         List<FolderSnapshotEventArgs> snapshots,
         SemaphoreSlim signal,

@@ -36,6 +36,7 @@ public partial class MainWindow : Window
     private Point _panStartPoint;
     private Point _panStartTranslate;
     private long _fadeSequence;
+    private long _notificationAnimSequence;
     private bool _suppressFilmstripSelection;
     private string? _displayedImagePath;
 
@@ -100,6 +101,10 @@ public partial class MainWindow : Window
         else if (e.PropertyName == nameof(MainViewModel.HasToast))
         {
             AnimateToast(_viewModel.HasToast);
+        }
+        else if (e.PropertyName == nameof(MainViewModel.HasDefaultFolderNotification))
+        {
+            AnimateDefaultFolderNotification(_viewModel.HasDefaultFolderNotification);
         }
         else if (e.PropertyName == nameof(MainViewModel.CanNavigate))
         {
@@ -419,6 +424,52 @@ public partial class MainWindow : Window
         ToastTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(show ? 0.0 : -8.0, duration)
         {
             EasingFunction = ease
+        });
+    }
+
+    private void AnimateDefaultFolderNotification(bool show)
+    {
+        long seq = ++_notificationAnimSequence;
+
+        if (show)
+        {
+            DefaultFolderNotificationCard.Visibility = Visibility.Visible;
+            DefaultFolderNotificationCard.IsHitTestVisible = true;
+
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var duration = TimeSpan.FromMilliseconds(180);
+
+            DefaultFolderNotificationCard.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, duration)
+            {
+                EasingFunction = ease
+            });
+            DefaultFolderNotificationTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0.0, duration)
+            {
+                EasingFunction = ease
+            });
+            return;
+        }
+
+        DefaultFolderNotificationCard.IsHitTestVisible = false;
+        var hideEase = new CubicEase { EasingMode = EasingMode.EaseIn };
+        var hideDuration = TimeSpan.FromMilliseconds(150);
+
+        var fadeOut = new DoubleAnimation(0.0, hideDuration)
+        {
+            EasingFunction = hideEase
+        };
+        fadeOut.Completed += (_, _) =>
+        {
+            if (seq == _notificationAnimSequence && !_viewModel.HasDefaultFolderNotification)
+            {
+                DefaultFolderNotificationCard.Visibility = Visibility.Collapsed;
+            }
+        };
+
+        DefaultFolderNotificationCard.BeginAnimation(OpacityProperty, fadeOut);
+        DefaultFolderNotificationTranslate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(10.0, hideDuration)
+        {
+            EasingFunction = hideEase
         });
     }
 

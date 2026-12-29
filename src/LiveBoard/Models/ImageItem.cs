@@ -82,3 +82,19 @@ public sealed record FolderSnapshotEventArgs(
     IReadOnlyList<ImageItem> Modified,
     IReadOnlyList<string> DeletedPaths,
     IReadOnlyDictionary<string, string> RenamedPaths);
+
+public enum DefaultFolderChangeKind
+{
+    Added = 0,
+    Modified = 1,
+    Renamed = 2
+}
+
+public sealed record FolderChangeNotification(
+    string FolderPath,
+    string ImagePath,
+    string FolderDisplayName,
+    string RelativeFolderPath,
+    string FileName,
+    string Headline,
+    int ChangeCount);
