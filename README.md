@@ -100,4 +100,5 @@ tests/LiveBoard.Tests/
 
 ## TODO
 
-- [ ] Build an Android version of LiveBoard
+- [ ] Build an Android version of LiveBoard — see [docs/android-plan.md](docs/android-plan.md) (#1)
+- [ ] Add direct Google Drive API source for Android (Phase 2: `drive.readonly`, Changes API polling, 300 MB LRU cache)
