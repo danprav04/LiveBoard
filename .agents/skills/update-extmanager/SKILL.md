@@ -165,3 +165,69 @@ try {
    ```
 2. Verify HTTP `200` on the installer URL and icon URL (`Invoke-WebRequest -Method Head -UseBasicParsing`).
 3. Confirm `ext-manager` git working tree is untouched (`git -C ..\ext-manager status --short`).
+
+---
+
+## Android Release (`liveboard-android` / `type = 'android_app'`)
+
+ExtManager already supports `android_app` via `catalog_items` + `android_app_meta` (keep `item_artifacts` empty — Android APKs do **not** use `item_artifacts`).
+
+### Fixed Android Identifiers
+
+| Key | Value |
+| --- | --- |
+| Catalog Item ID | `liveboard-android` (`type = 'android_app'`) |
+| Display Name | `LiveBoard Android` |
+| Package Name | `me.danprav.liveboard` |
+| Minimum Android | `8.0` (API 26) |
+| Release Tag Scheme | `android-v<VERSION>` (independent of Windows `v<VERSION>`) |
+| APK Filename | `LiveBoard-<VERSION>-universal-release.apk` |
+| Icon URL | `https://raw.githubusercontent.com/danprav04/LiveBoard/main/src/LiveBoard/Assets/icon-256.png` |
+| Homepage URL | `https://github.com/danprav04/LiveBoard` |
+
+> **Importer caveat:** `ext-manager`'s `admin-github.ts` strips only a leading `v` from `tag_name`, so `android-v<VERSION>` falls back to `0.0.0` in the manual UI importer unless entered manually or upserted directly via D1 SQL below.
+
+### Procedure
+
+1. Tag and push `android-v<VERSION>` so `.github/workflows/android.yml` publishes `LiveBoard-<VERSION>-universal-release.apk` and `SHA256SUMS.txt` (requires `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` secrets for signed APKs).
+2. Read the exact lowercase SHA-256 from `SHA256SUMS.txt` and byte size from `gh release view "android-v<VERSION>" -R danprav04/LiveBoard --json assets`.
+3. Upsert `liveboard-android` in `ext-manager-db`:
+
+```sql
+INSERT INTO catalog_items (
+  id, type, name, description, version, icon_url, homepage_url,
+  is_active, is_public_to_team, allow_downgrade, created_at, updated_at
+) VALUES (
+  'liveboard-android', 'android_app', 'LiveBoard Android',
+  'Native Android whiteboard viewer for watched/synced image folders (.jpg, .jpeg, .png, .webp).',
+  '<VERSION>',
+  'https://raw.githubusercontent.com/danprav04/LiveBoard/main/src/LiveBoard/Assets/icon-256.png',
+  'https://github.com/danprav04/LiveBoard',
+  1, 1, 0, <NOW>, <NOW>
+)
+ON CONFLICT(id) DO UPDATE SET
+  version = excluded.version,
+  updated_at = excluded.updated_at;
+
+INSERT INTO android_app_meta (
+  item_id, package_name, apk_url, apk_sha256, apk_size_bytes,
+  apk_filename, play_store_url, min_android_version
+) VALUES (
+  'liveboard-android',
+  'me.danprav.liveboard',
+  'https://github.com/danprav04/LiveBoard/releases/download/android-v<VERSION>/LiveBoard-<VERSION>-universal-release.apk',
+  '<SHA256>',
+  <SIZE_BYTES>,
+  'LiveBoard-<VERSION>-universal-release.apk',
+  NULL,
+  '8.0'
+)
+ON CONFLICT(item_id) DO UPDATE SET
+  package_name = excluded.package_name,
+  apk_url = excluded.apk_url,
+  apk_sha256 = excluded.apk_sha256,
+  apk_size_bytes = excluded.apk_size_bytes,
+  apk_filename = excluded.apk_filename,
+  min_android_version = excluded.min_android_version;
+```
+

@@ -24,3 +24,12 @@ artifacts/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/**/build/
+android/app/release/
+*.jks
+*.keystore
+
